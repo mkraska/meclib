@@ -21,6 +21,7 @@ The review of the [[Meclib Workbench]] (Questions page, **Review** at the top of
 | [`text.math-delimiters`](#textmath-delimiters) | recommended | yes | Math delimiters |
 | [`text.raw-in-math`](#textraw-in-math) | required | yes | `{#...#}` in a formula |
 | [`text.html-comment`](#texthtml-comment) | recommended | yes | Castext inside an HTML comment |
+| [`text.html-attributes`](#texthtml-attributes) | recommended | yes | HTML tag without space between attributes |
 | **Inputs** | | | |
 | [`inputs.graphic`](#inputsgraphic) | recommended | yes | Settings of the graphic's input |
 | [`inputs.graphic-visible`](#inputsgraphic-visible) | hint | no | Graphic input visible |
@@ -142,6 +143,15 @@ An HTML comment is no comment for castext: a block, `{@...@}` or `{#...#}` insid
 
 Message:
 > <!-- ... --> hides text in the browser, but castext still evaluates what is inside: …. An `[[include]]` there is still fetched when the question is compiled (and fails if the file is gone), a `{@...@}` still computed. The fix turns these comments into `[[comment]] ... [[/comment]]`, which castext skips.
+
+### `text.html-attributes`
+
+Level: **recommended** · automatic fix: **yes** · function `r_html_attributes()`
+
+An HTML tag in castext with a quoted attribute value directly followed by the next attribute, as in `<img alt="" width="330 "class="img-responsive" ...>` (TM3 09 03): an HTML parse error that browsers repair, but a Markdown processor may not take it for a tag and show it as text (the workbench preview does). Moodle shows it today; relying on that is fragile. The fix inserts the missing space. `[[jsxgraph]]` blocks and `{@...@}` / `{#...#}` are not looked at.
+
+Message:
+> In … HTML tag(s) a quoted attribute value is directly followed by the next attribute: …. That is an HTML parse error: browsers repair it, but a Markdown processor may not take it for a tag and show it as text (the workbench preview does). Moodle shows it today - relying on that is fragile. The fix inserts the missing space.
 
 ## Inputs
 

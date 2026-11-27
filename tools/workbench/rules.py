@@ -1867,6 +1867,70 @@ def r_html_comment(Q_):
               lambda q: qfile._map_content(q, qfile.CASTEXT_TAGS, _castext_comment_fix))]
 
 
+# HTML tags in castext with a quoted attribute value directly followed by the next attribute, as in
+# <img alt="" width="330 "class="img-responsive" ...> (TM3 09 03): an HTML parse error that browsers
+# repair, but a Markdown processor may not take it for a tag and show it as text (the workbench
+# preview does: marked). Moodle shows it today; relying on that is fragile. Fix: the missing space.
+# Not looked at: [[jsxgraph]] blocks (JavaScript, a<b) and {@...@} / {#...#} (Maxima).
+HTML_TAG = re.compile(r"<([A-Za-z][\w:-]*)(\s[^<>]*?)?(/?)>")
+ATTR_GLUED = re.compile(r"""(=\s*(?:"[^"<>]*"|'[^'<>]*'))(?=[A-Za-z_:@])""")
+CASTEXT_SKIP = re.compile(r"\[\[\s*jsxgraph\b.*?\[\[\s*/jsxgraph\s*\]\]|\{[@#].*?[@#]\}", re.S)
+FIELD_LABELS = {"questiontext": "question text", "generalfeedback": "general feedback", "specificfeedback": "specific feedback",
+                "questionnote": "question note", "truefeedback": "PRT feedback", "falsefeedback": "PRT feedback",
+                "prtcorrect": "standard feedback (correct)", "prtpartiallycorrect": "standard feedback (partially correct)",
+                "prtincorrect": "standard feedback (incorrect)", "syntaxhint": "syntax hint"}
+
+
+def _outside_code(t, fn):
+    """fn applied to the parts of castext t outside [[jsxgraph]] blocks and {@...@} / {#...#}."""
+    out, last = [], 0
+    for m in CASTEXT_SKIP.finditer(t):
+        out.append(fn(t[last:m.start()]))
+        out.append(m.group(0))
+        last = m.end()
+    out.append(fn(t[last:]))
+    return "".join(out)
+
+
+def _glued_tags(t):
+    found = []
+
+    def look(part):
+        found.extend(m.group(0) for m in HTML_TAG.finditer(part) if m.group(2) and ATTR_GLUED.search(m.group(2)))
+        return part
+    _outside_code(t, look)
+    return found
+
+
+def _html_attributes_fix(t):
+    def tags(part):
+        return HTML_TAG.sub(lambda m: "<%s%s%s>" % (m.group(1), ATTR_GLUED.sub(r"\1 ", m.group(2) or ""), m.group(3)), part)
+    return _outside_code(t, tags)
+
+
+def r_html_attributes(Q_):
+    """An HTML tag in castext with a quoted attribute value directly followed by the next attribute, as
+    in <img alt="" width="330 "class="img-responsive" ...> (TM3 09 03): an HTML parse error that
+    browsers repair, but a Markdown processor may not take it for a tag and show it as text (the
+    workbench preview does). Moodle shows it today; relying on that is fragile. The fix inserts the
+    missing space. [[jsxgraph]] blocks and {@...@} / {#...#} are not looked at."""
+    found = []
+    for tag in qfile.CASTEXT_TAGS:
+        def collect(t, tag=tag):
+            found.extend((FIELD_LABELS.get(tag, tag), g) for g in _glued_tags(t))
+            return t
+        qfile._map_content(Q_.block, (tag,), collect)
+    if not found:
+        return []
+    shown = "; ".join("%s: %s" % (f, g if len(g) <= 90 else g[:87] + "...") for f, g in found[:3])
+    return [F("text.html-attributes", "", "recommended", "HTML tag without space between attributes",
+              "In %d HTML tag(s) a quoted attribute value is directly followed by the next attribute: %s. That is an HTML "
+              "parse error: browsers repair it, but a Markdown processor may not take it for a tag and show it as text "
+              "(the workbench preview does). Moodle shows it today - relying on that is fragile. The fix inserts the missing space."
+              % (len(found), shown),
+              lambda q: qfile._map_content(q, qfile.CASTEXT_TAGS, _html_attributes_fix))]
+
+
 # PRT nodes that no path from the first node reaches: never evaluated (a leftover, or a wrong
 # next node somewhere). No fix: which one is meant is the author's decision.
 def r_prt_unreachable(Q_):
@@ -2165,7 +2229,7 @@ def r_allowwords(Q_):
 RULES = [r_security, r_style_typo, r_locked, r_float_margin, r_lang, r_lang_includes, r_scenes, r_graphic_inputs, r_input_settings, r_prts,
          r_grade, r_feedback_inputs, r_literal_index, r_tans_copy, r_math_delimiters, r_raw_in_math, r_multsgn, r_fb_floats, r_fb_dims, r_variants, r_unit_names, r_matrix_inputs, r_unused_files, r_semicolons,
          r_include_branch, r_include_dist, r_includes, r_legacy_functions, r_qtest_length, r_input_prt, r_tests_none,
-         r_html_comment, r_prt_unreachable, r_jsxgraph_blocks, r_castext_in_maxima, r_qv_unused, r_fb_floats_tol, r_allowwords, r_input_word_lists]
+         r_html_comment, r_html_attributes, r_prt_unreachable, r_jsxgraph_blocks, r_castext_in_maxima, r_qv_unused, r_fb_floats_tol, r_allowwords, r_input_word_lists]
 
 
 # ---------------------------------------------------------------------- metadata in the description

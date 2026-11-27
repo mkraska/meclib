@@ -90,6 +90,23 @@ Environment facts:
 
 See "Planned" in `tools/workbench/README.md`: folder tree, review of a whole folder, templates, editor assistants, bulk edits, gitsync split files, and more.
 
+- `fb_varsOK()` is always true in the workbench, but works in STACK (2026-11-26, checked with the STACK API on
+  TM3 10 01i: `L` instead of `l` gives `Ta-4-F`, a missing `g` gives `Tb-4-F`). It returns `stringp(fb_vars(...))`:
+  `fb_vars()` returns "" when the variables are right and a castext (built with `fb_lang()`/`castext_concat()`) when
+  not; the workbench's castext emulation returns plain strings, so `stringp` is always true there. Consequences:
+  workbench test runs disagree with Moodle for every node with `fb_varsOK` (6 questions: TM1 01 01a, TM1 01 T02a,
+  TM1 05 02, TM1 08 11a, TM1 08 12, TM3 10 01i). To do: (1) robust `fb_varsOK()` in `fb_value.mac`, e.g.
+  `is(%_res = "")` instead of `stringp(%_res)` (same result in STACK, independent of the castext type) - meclib
+  change, test first, then merge to `main`; (2) check whether other code in the workbench or in meclib relies on
+  `stringp()` of castext. Optional later: review rule suggesting `fb_dims` + `fb_floats` instead of `fb_varsOK`/`DimOK`
+  (as done in TM3 10 01 and TM3 09 02).
+- Preview shows subscripted names wrong in the German part of meclib feedback (2026-11-26, TM3 09 05, PRT `phiddot`,
+  test 4 answer `(L*g*m*sin(phi)+c_T*phi)/(L^2*m)`): with language de the `fb_floats` text shows `c\_T` (`{\it c\_T}`),
+  with en correctly `{c}_{T}`. The STACK API (Check with API) gives `{c}_{T}` in both languages, so it is the workbench's
+  rendering of the `[[lang]]` blocks (the first block, or the block evaluated first, misses STACK's display of
+  subscripted atoms). Also in the cloud copy (Maxima 5.46). To do: find the difference, test first.
+- After switching the preview to API, "Check" alone still shows the Maxima result; only "Update" makes the next Check
+  use the API (Martin, 2026-11-26). Expected: Check uses the engine selected at the moment it is pressed.
 - Rule `prt.fb-floats` sets tolerance 0.005 for exactly graded algebraic answers (2026-11-18, TM3 09 02 a1, a2, Ep;
   fixed there by hand to 0): `_grading_tol()` matches SAns/TAns of the nodes literally, so `rat(S_a1)` vs `rat(a1)` or
   `trigexpand(S_a1)` vs `a1` is not found and `r_fb_floats` falls back to `"0.005"`; `prt.fb-floats-tol` has the same
@@ -129,6 +146,22 @@ See "Planned" in `tools/workbench/README.md`: folder tree, review of a whole fol
 - Done (2026-11-18): Check of the preview in STACK itself (switch Maxima | API, `/api/q/stackcheck`, test
   `test_stackcheck.py`). Still to check: a question with a meclib graphic in the PRT feedback (do STACK's
   frames draw in the workbench page?); TM3 09 02 has none.
+
+- Editor bug (2026-11-26): CodeMirror message "Mode castext failed to advance stream." in TM3 10 03i. Cause in
+  `castextMode()` (editor.js), JavaScript part of a [[jsxgraph]] block: `end = indexOf("[[")` and `backUp` to `end`; when a
+  JS token starts right at a `[[` that is no block (here `board.create('circle', [[0,0], XY(b.p2)], ...)`), the token is
+  backed up to its own start and the stream does not advance. Fix: when `end === stream.pos`, consume one character
+  (or treat only `[[/jsxgraph]]` and `[[include ...]]` as stops). Test case: a jsxgraph block with `[[0,0]` in the JS.
+- Monospace font in student input fields (Martin, 2026-11-26), to tell l, I and 1 apart. Decision: per question, not in the
+  Moodle theme (a theme setting would have to be repeated after every Moodle update). Backticks around `[[input:...]]`
+  in Markdown are not the way (format-dependent, was tried in TM3 10 03i and removed again). Plan: a Workbench rule with
+  a fix that inserts one `<style>` block into the question text, usable in bulk edits. Points to settle first:
+  - Scope the selector narrowly to the student answer fields of this question (e.g. `.que.stack .formulation
+    input.algebraic`), never generic `input`: an earlier broad change made the PRT node grading fields in the question
+    editor too narrow to read.
+  - Monospace characters are wider: check whether `boxsize` must grow (or set `width` in `ch`), and leave other fields alone.
+  - Test first whether Moodle's HTML filtering keeps a `<style>` block in the question text (Markdown and HTML format).
+  - Rule key e.g. `layout.input-font`, wiki entry with the snippet.
 
 ### Feedback functions (from earlier sessions, still open)
 

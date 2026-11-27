@@ -713,5 +713,41 @@ class WordLists(unittest.TestCase):
         self.assertNotIn("inputs.word-lists[ans1]", keys(question("x: 1;", self.inp(forbid="F, G", allow="Fhat"))))
 
 
+class HtmlAttributes(unittest.TestCase):
+    """text.html-attributes: a quoted attribute value directly followed by the next attribute
+    (TM3 09 03, general feedback: <img alt="" width="330 "class="img-responsive" ...>) - a parse
+    error browsers repair, but Markdown (the workbench preview: marked) shows the tag as text."""
+
+    TAG = '<img alt="" width="330 "class="img-responsive" src="a.png"/>'
+
+    def q(self, text, gfb=None):
+        q = question("ta: x;", algebraic_input(hint="x"), prt_ab("prt1", "ans1"), text=text)
+        if gfb is not None:
+            q = q.replace("</question>", '<generalfeedback format="markdown"><text>%s</text></generalfeedback>\n</question>' % gfb)
+        return q
+
+    def test_cdata_found_and_fixed(self):
+        q = self.q("<p>[[input:ans1]] [[validation:ans1]]</p>" + self.TAG)
+        f = next(f for f in rules.findings(block(q)) if f["rule"] == "text.html-attributes")
+        self.assertEqual(f["level"], "recommended")
+        self.assertIn('width="330 "class=', f["message"])
+        new = f["fix"](block(q))
+        self.assertIn('<img alt="" width="330 " class="img-responsive" src="a.png"/>', new)
+        self.assertNotIn("text.html-attributes", {x["rule"] for x in rules.findings(new)})
+
+    def test_entity_encoded(self):
+        enc = self.TAG.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+        q = self.q("<p>[[input:ans1]] [[validation:ans1]]</p>", gfb="Text " + enc)
+        f = next(f for f in rules.findings(block(q)) if f["rule"] == "text.html-attributes")
+        self.assertIn("general feedback", f["message"])
+        new = f["fix"](block(q))
+        self.assertIn('Text &lt;img alt="" width="330 " class="img-responsive" src="a.png"/&gt;', new)
+
+    def test_correct_tags_and_code_untouched(self):
+        text = ('<p>[[input:ans1]] [[validation:ans1]]</p><img alt="" width="330" class="x"/> <a href=\'u\' title="t">l</a>'
+                '[[jsxgraph width="300px"]] if (a<b && c=="d"x="1") {} [[/jsxgraph]] {@ if a<b then "x"y="2" @}')
+        self.assertNotIn("text.html-attributes", {f["rule"] for f in rules.findings(block(self.q(text)))})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,5 +1,9 @@
 ### Dev Branch
 
+2026 11 23
+- [[Meclib Workbench]], code editors: the completion list shows an exact match first (e.g. `fb_unit` next to `fb_unit_matrix`, `fb_unitOK`), so a known name is confirmed; picking a name in front of an existing `(` adds no second bracket
+- [[Meclib Workbench]], review: new rule `text.html-attributes` - an HTML tag in castext whose quoted attribute value is directly followed by the next attribute (`width="330 "class=...`, TM3 09 03): browsers repair it, but Markdown may show the tag as text (the workbench preview did); the fix inserts the space
+
 2026 11 18
 - [[Meclib Workbench]], test details: **Accept** in the head line of a failed run takes its result as the expected result of the test (score, penalty and full route per PRT; inputs and description unchanged); after a failed run with the API it first offers a run with Maxima in the preview, whose result the next Accept takes
 - [[Meclib Workbench]], preview: the switch **Maxima | API** moved to the preview bar, below **Check**, and holds for Check and the question tests (the Tests column keeps only "preview") - with API the answers as typed are graded by STACK itself (STACK API in Docker, routes `grade` and `validate`, POST `/api/q/stackcheck`) on the variant in the preview; the preview shows STACK's validation, PRT feedback (with STACK's standard feedback), specific feedback, plots and the `[[jsxgraph]]` frames of the feedback, with score, mark, penalty and answer notes per PRT (no route through the PRTs). Test mode checks in the workbench as before
