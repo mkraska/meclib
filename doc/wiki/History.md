@@ -1,5 +1,12 @@
 ### Dev Branch
 
+2026 11 27
+- [[Meclib Workbench]], review: new rule `tests.empty` - a question test without inputs: with no expected results it tests nothing (recommended), with expected results it checks the empty answer (hint; no finding when an input is bound to a graphic, whose initial state gives feedback). The fix replaces it by a test "TAns" with the model answers, which the page then runs to take its result as expected (as after `tests.none`); a further empty test, or one next to a test with the model answers, is deleted
+- [[Meclib Workbench]], Tests column: a click on a cell of the matrix makes that test the active one (✎ edit, ✕ delete in the bar) with every engine - before, only a run in the preview did
+- [[Meclib Workbench]], review: new rule `text.math-space` - a letter or digit directly before or after a math region (`\( \)`, `\[ \]`, also with the Markdown backslashes, and `{@...@}` outside math), e.g. `Kraft\(F\)wirkt`; punctuation, hyphen, brackets, HTML tags and everything inside math are fine; the fix inserts the space
+- [[Meclib Workbench]], Tests column: the result of a test run (Maxima or API: passed/failed, the failed tests with their reasons) goes to the test messages, no longer to the status line at the top
+- [[Meclib Workbench]], Tests column: during a test run the question notes of the variant table no longer flicker between raw TeX and MathJax - a redraw keeps the notes typeset before
+
 2026 11 23
 - [[Meclib Workbench]], code editors: the completion list shows an exact match first (e.g. `fb_unit` next to `fb_unit_matrix`, `fb_unitOK`), so a known name is confirmed; picking a name in front of an existing `(` adds no second bracket
 - [[Meclib Workbench]], review: new rule `text.html-attributes` - an HTML tag in castext whose quoted attribute value is directly followed by the next attribute (`width="330 "class=...`, TM3 09 03): browsers repair it, but Markdown may show the tag as text (the workbench preview did); the fix inserts the space

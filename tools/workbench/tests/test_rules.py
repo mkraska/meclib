@@ -513,6 +513,57 @@ class TestsNone(unittest.TestCase):
 
 
 
+class TestsEmpty(unittest.TestCase):
+    """tests.empty: a test without inputs (TM1 11 03, test 1 with nothing at all, 2026-11-27); the fix
+    replaces it by test "TAns" (same number), as tests.none adds one."""
+
+    EMPTY = "<qtest><testcase>1</testcase><description></description></qtest>\n"
+    EXPECT = ("<qtest><testcase>2</testcase><testinput><name>ans1</name><value></value></testinput>"
+              "<expected><name>prt1</name><expectedscore>0</expectedscore><expectedpenalty>0</expectedpenalty>"
+              "<expectedanswernote>NULL</expectedanswernote></expected></qtest>\n")
+
+    def find(self, q):
+        return [f for f in rules.findings(block(q)) if f["rule"] == "tests.empty"]
+
+    def test_nothing_replaced_by_tans(self):
+        q = question("ta: x;", algebraic_input(hint="x"), prt_ab("prt1", "ans1") + self.EMPTY)
+        f, = self.find(q)
+        self.assertEqual((f["level"], f["target"]), ("recommended", "test 1"))
+        t = rules.qfile.qtests(f["fix"](block(q)))
+        self.assertEqual([(x["testcase"], x["description"], x["inputs"], x["expected"]) for x in t],
+                         [(1, "TAns", {"ans1": "ta"}, {})])
+        self.assertEqual(self.find(f["fix"](block(q))), [])
+
+    def test_second_empty_deleted(self):
+        two = self.EMPTY + self.EMPTY.replace("<testcase>1<", "<testcase>2<")
+        q = question("ta: x;", algebraic_input(hint="x"), prt_ab("prt1", "ans1") + two)
+        f1, f2 = self.find(q)
+        q2 = f2["fix"](f1["fix"](block(q)))
+        self.assertEqual([(x["testcase"], x["description"]) for x in rules.qfile.qtests(q2)], [(1, "TAns")])
+        tans = "<qtest><testcase>3</testcase><testinput><name>ans1</name><value> ta </value></testinput></qtest>\n"
+        q = question("ta: x;", algebraic_input(hint="x"), prt_ab("prt1", "ans1") + self.EMPTY + tans)
+        f, = self.find(q)
+        self.assertEqual([x["testcase"] for x in rules.qfile.qtests(f["fix"](block(q)))], [3])
+
+    def test_empty_answer_with_expected(self):
+        q = question("ta: x;", algebraic_input(hint="x"), prt_ab("prt1", "ans1") + self.EXPECT)
+        f, = self.find(q)
+        self.assertEqual((f["level"], f["target"]), ("hint", "test 2"))
+        self.assertEqual(rules.qfile.qtests(f["fix"](block(q)))[0]["description"], "TAns")
+
+    def test_graphic_initial_state_fine(self):
+        text = '<p>[[jsxgraph input-ref-ans1="ans1Ref"]] [[/jsxgraph]] [[input:ans1]] [[validation:ans1]]</p>'
+        q = question("ta: x;", algebraic_input(hint="x"), prt_ab("prt1", "ans1") + self.EXPECT, text=text)
+        self.assertEqual(self.find(q), [])
+        q = question("ta: x;", algebraic_input(hint="x"), prt_ab("prt1", "ans1") + self.EMPTY, text=text)
+        f, = self.find(q)                          # tests nothing: still reported, no model answers to take over
+        self.assertIsNone(f["fix"])
+
+    def test_normal_test_untouched(self):
+        qt = "<qtest><testcase>1</testcase><testinput><name>ans1</name><value>ta</value></testinput></qtest>\n"
+        self.assertEqual(self.find(question("ta: x;", algebraic_input(hint="x"), prt_ab("prt1", "ans1") + qt)), [])
+
+
 class TestsGraphicInputEmpty(unittest.TestCase):
     """tests.graphic-input-empty: a test whose graphic input is [] (TM1 09 T03, 2026-11-13)."""
 
@@ -747,6 +798,41 @@ class HtmlAttributes(unittest.TestCase):
         text = ('<p>[[input:ans1]] [[validation:ans1]]</p><img alt="" width="330" class="x"/> <a href=\'u\' title="t">l</a>'
                 '[[jsxgraph width="300px"]] if (a<b && c=="d"x="1") {} [[/jsxgraph]] {@ if a<b then "x"y="2" @}')
         self.assertNotIn("text.html-attributes", {f["rule"] for f in rules.findings(block(self.q(text)))})
+
+
+class MathSpace(unittest.TestCase):
+    r"""text.math-space: between text and a math region (\( \), \\\( \\\) in Markdown, {@..@} outside
+    math) there must be a space; punctuation, hyphen, brackets and HTML tags are fine."""
+
+    def q(self, text, gfb=None):
+        q = question("ta: x;", algebraic_input(hint="x"), prt_ab("prt1", "ans1"), text="<p>[[input:ans1]] [[validation:ans1]]</p>" + text)
+        if gfb is not None:
+            q = q.replace("</question>", '<generalfeedback format="markdown"><text>%s</text></generalfeedback>\n</question>' % gfb)
+        return q
+
+    def finding(self, q):
+        return next((f for f in rules.findings(block(q)) if f["rule"] == "text.math-space"), None)
+
+    def test_tex_found_and_fixed(self):
+        q = self.q(r"<p>Die Kraft\(F\)wirkt, die Last{@m*g@}auch.</p>")
+        f = self.finding(q)
+        self.assertEqual(f["level"], "recommended")
+        self.assertIn(r"Kraft\(F\)wirkt", f["message"])
+        new = f["fix"](block(q))
+        self.assertIn(r"Die Kraft \(F\) wirkt, die Last {@m*g@} auch.", new)
+        self.assertIsNone(self.finding(new))
+
+    def test_markdown_delimiters(self):
+        q = self.q("", gfb=r"Die Kraft\\\(F\\\) wirkt.")
+        f = self.finding(q)
+        self.assertIn("general feedback", f["message"])
+        self.assertIn(r"Die Kraft \\\(F\\\) wirkt.", f["fix"](block(q)))
+
+    def test_fine(self):
+        text = (r"<p>Die Kraft \(F\). \(x\)-Richtung (\(x\)), <b>\(y\)</b>, \(a={@la@}L\), \(b={@lb@}L\), "
+                r"the \(n\)th, {#a#}b, {@txt@}</p>[[jsxgraph]] var a=1;b\(x\)c [[/jsxgraph]]"
+                r"[[comment]]a\(x\)b[[/comment]]<img alt='\(x\)'/>")
+        self.assertIsNone(self.finding(self.q(text)))
 
 
 if __name__ == "__main__":
