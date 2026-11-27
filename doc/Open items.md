@@ -147,6 +147,12 @@ See "Planned" in `tools/workbench/README.md`: folder tree, review of a whole fol
   `test_stackcheck.py`). Still to check: a question with a meclib graphic in the PRT feedback (do STACK's
   frames draw in the workbench page?); TM3 09 02 has none.
 
+- Workbench differs from STACK (2026-11-27), TM1 11 04 Schieber, PRT `alpha2` (answer test `GT`, SAns `alpha`, TAns
+  `S_alpha0`, numerical input): test 2 with `S_alpha0 = dispsf(-alpha0,4)` gives `alpha2-1-F` in the Workbench (Maxima),
+  but `ATGT_true`/`alpha2-1-T` in STACK (API, also with the typed answer -80). Probably the Workbench passes the
+  `dispsf(...)` object of the test input to `GT` without evaluating it to a number. The test expects STACK's result.
+  Also: STACK has only `GT`/`GTE`, no `LT` - a "less than" check needs SAns and TAns swapped (looks wrong in the
+  editor but is right); a hint in the test help could explain that.
 - Editor bug (2026-11-26): CodeMirror message "Mode castext failed to advance stream." in TM3 10 03i. Cause in
   `castextMode()` (editor.js), JavaScript part of a [[jsxgraph]] block: `end = indexOf("[[")` and `backUp` to `end`; when a
   JS token starts right at a `[[` that is no block (here `board.create('circle', [[0,0], XY(b.p2)], ...)`), the token is

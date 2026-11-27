@@ -95,3 +95,15 @@ fb_check_str(fb_unit(100, 11, 0.005),
   "&nbsp;Der Betrag ist um mindestens 800% zu gro&szlig;.",
   "&nbsp;The value is too large by at least 800%.",
   "fb_unit: too large by at least 800% (demo t21)");
+
+/* ---- display forms (TM1 11 04, 2026-11-27): a test value dispsf(alpha0,4) is displaydp(..., 2);
+   fb_unit() takes its value, as for the plain number (before: "not a real number", or with the
+   units feature a TeX error "Unknown format directive ~,2.0f") ---- */
+fb_check_str(fb_unit(displaydp(80.0, 2), 78.69, 0.005),
+  "&nbsp;Der Betrag ist um mindestens 1% zu gro&szlig;.",
+  "&nbsp;The value is too large by at least 1%.",
+  "fb_unit: sans in display form displaydp(80.0, 2)");
+fb_check_str(fb_unit(80.0, displaydp(78.69, 2), 0.005),
+  "&nbsp;Der Betrag ist um mindestens 1% zu gro&szlig;.",
+  "&nbsp;The value is too large by at least 1%.",
+  "fb_unit: tans in display form");

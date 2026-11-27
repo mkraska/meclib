@@ -32,6 +32,13 @@ deg2rad(expr):= subst(deg=%pi/180, expr);
 fb_strip_list(_list_of_things):= castext("[[define _first='true'/]][[foreach _thing='_list_of_things']][[if test='not _first']], [[else]][[define _first='false'/]][[/if]]{@_thing@}[[/foreach]]"); 
 /* fb_strip_list function proposed by Matti Harjula 2022 04 10 */
 
+/* The value of an answer without STACK's display forms (displaydp, from dispdp()/dispsf(), and the
+   like): a question test or model answer written as dispsf(x,4) is displaydp(..., 2), which a student
+   never enters; float() inside the fb_ functions would make it displaydp(..., 2.0), whose TeX output
+   then fails ("Unknown format directive ~,2.0f", TM1 11 04, 2026-11-27). Used by every fb_ function
+   that takes an answer (fb_vars, fb_unit, fb_coeffs, fb_dimension, fb_floats). */
+fb_nodisp(%_x) := remove_disp(remove_displaydp(%_x));
+
 fb_vars(%_sans,%_tans, [%_opt] ) := block(
   [%_vars, %_label, %_tol, %_tansvar,%_sansvar,%_extras, %_missing, simp, %_txt, %_L,
     str_unexpected_variable: fb_lang("&nbsp;Unerwartete Variable ", "&nbsp;Unexpected variable "),
@@ -39,6 +46,7 @@ fb_vars(%_sans,%_tans, [%_opt] ) := block(
     str_check_term: fb_lang("&nbsp;Pr&uuml;fen Sie den Term mit ", "&nbsp;Check the term with "),
     str_check_terms: fb_lang("&nbsp;Pr&uuml;fen Sie die Terme mit ", "&nbsp;Check the terms with ")
   ],
+  %_sans: fb_nodisp(%_sans), %_tans: fb_nodisp(%_tans),
   simp: true, /* Extract vars with simp:true does mean that "x/x+y" -> [y] */
   if length(%_opt)>0 then %_vars: %_opt[1] else %_vars: [],
   if length(%_opt)>1 then %_label: %_opt[2] else %_label: "",
@@ -108,6 +116,7 @@ fb_unit(%_sans, %_tans, %_tol) := block([%_snum, %_tnum, %_sunit, %_tunit, %_oom
   str_large_1: fb_lang("&nbsp;Der Betrag ist um mindestens ", "&nbsp;The value is too large by at least "),
   str_large_2: fb_lang("% zu gro&szlig;.", "%.")
   ],
+  %_sans: fb_nodisp(%_sans), %_tans: fb_nodisp(%_tans),
  simp:true,
   /* Debug strings */
   if debug then debug1: "tnum=0 and snum=0 (because debug=true. Would be empty otherwise.)" else debug1:"",
@@ -210,6 +219,7 @@ fb_coeffs(%_sans, %_tans, %_tol, %_description):=block(
     str_coeff_at: fb_lang("&nbsp;Koeffizient bei ", "&nbsp;Coefficient of "),
     str_equation_ok: fb_lang("&nbsp;Die Gleichung stimmt.", "&nbsp;The equation is correct.")
   ],
+  %_sans: fb_nodisp(%_sans), %_tans: fb_nodisp(%_tans),
   %_vcheck: fb_vars(%_sans, %_tans, [], "", %_tol),
   if %_vcheck # "" then return([castext_concat(%_txt, %_vcheck), false]),
   %_vars: listofvars(%_tans),
@@ -420,6 +430,7 @@ texput(%_uA, "\\mathrm{A}")$ texput(%_uK, "\\mathrm{K}")$ texput(%_umol, "\\math
 fb_dims_show(%_d) := subst(['%_dL = '%_um, '%_dM = '%_ukg, '%_dT = '%_us, '%_dI = '%_uA, '%_dK = '%_uK, '%_dN = '%_umol], %_d);
 /* feedback on the dimension of a whole answer, "" if it is right or cannot be checked */
 fb_dimension(%_sans, %_tans) := block([simp: true, %_tab: fb_dims_table(), %_ds, %_dt, %_du, %_tu],
+  %_sans: fb_nodisp(%_sans), %_tans: fb_nodisp(%_tans),
   if %_tab = [] then return(""),
   %_dt: fb_dims_target(float(%_tans), %_tab), %_ds: fb_dims_of(float(%_sans), %_tab),
   if fb_dims_bad(%_dt) or %_ds = '%_dunk or is(%_ds = %_dt) then return(""),
@@ -469,7 +480,7 @@ fb_floats_repl(%_x) := if fb_floats_call(%_x) # false then block([%_r],
    but with fb_unit's blurred messages ("too large by at least 0.3%") - fb_unit(..., 0) would give
    the exact deviation, which students could use to correct their result by proportion. A relative
    tolerance of 1e-9 stands for 0: it also ignores rounding noise of float(). */
-fb_floats(%_sans, %_tans, %_tol) := fb_floats_main(%_sans, %_tans, if %_tol = 0 or %_tol = 0.0 then 1e-9 else %_tol, false);
+fb_floats(%_sans, %_tans, %_tol) := fb_floats_main(fb_nodisp(%_sans), fb_nodisp(%_tans), if %_tol = 0 or %_tol = 0.0 then 1e-9 else %_tol, false);
 /* %_inner: the arguments of a call (recursion); their evaluated form is shown for deviating
    numbers if it has more than one summand, since the student typed the argument in another form */
 fb_floats_main(%_sans, %_tans, %_tol, %_inner) := block([simp: true, %_s, %_t, %_sT, %_tT, %_used, %_pairs: [], %_us, %_ut: [],

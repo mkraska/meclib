@@ -1,6 +1,7 @@
 ### Dev Branch
 
 2026 11 27
+- [[fb_unit]], [[fb_floats]], [[fb_vars]], fb_coeffs, fb_dimension: answers in STACK's display form (`displaydp`, as from `dispsf(x,4)` or `dispdp()` in a question test) are taken by their value (new helper `fb_nodisp()`); before, `fb_unit` reported "not a real number", or with units declared the feedback failed with "Unknown format directive ~,2.0f" (TM1 11 04)
 - [[Meclib Workbench]], review: new rule `tests.empty` - a question test without inputs: with no expected results it tests nothing (recommended), with expected results it checks the empty answer (hint; no finding when an input is bound to a graphic, whose initial state gives feedback). The fix replaces it by a test "TAns" with the model answers, which the page then runs to take its result as expected (as after `tests.none`); a further empty test, or one next to a test with the model answers, is deleted
 - [[Meclib Workbench]], Tests column: a click on a cell of the matrix makes that test the active one (✎ edit, ✕ delete in the bar) with every engine - before, only a run in the preview did
 - [[Meclib Workbench]], review: new rule `text.math-space` - a letter or digit directly before or after a math region (`\( \)`, `\[ \]`, also with the Markdown backslashes, and `{@...@}` outside math), e.g. `Kraft\(F\)wirkt`; punctuation, hyphen, brackets, HTML tags and everything inside math are fine; the fix inserts the space
