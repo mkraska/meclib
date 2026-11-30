@@ -132,8 +132,8 @@ See "Planned" in `tools/workbench/README.md`: folder tree, review of a whole fol
   Maxima (TM1 09 04: about 0.12 s per PRT on Windows, 0.03 s on Linux). Next: a lean mode for batch runs (no TeX of
   SAns/TAns, no feedback castext), then Maxima in WSL (Ubuntu 22.04 has Maxima 5.45.1 as the Moodle server) or
   goemaxima in Docker.
-- Way back to Moodle (2026-11-06): `qbank_gitsync` not before February 2027, and IT is still deciding whether to
-  install it at all - do not depend on it.
+- Way back to Moodle (2026-11-06, update 2026-11-30): IT has set up `qbank_gitsync`; local setup done (see
+  KI\\meclib-STACK\\UEBERGABE.md), first export on the test server extmoodle waits for web service rights.
   - Bulk changes only between two courses, on the whole course backup (.mbz: download, change, restore). To check:
     the questions are in Moodle's backup format there, not Moodle XML.
   - Single changes in between: browser automation of "Import as new version".
