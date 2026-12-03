@@ -827,7 +827,8 @@ Rendering follows STACK where it matters for checking a question: the
 question options (decimal separator, multiplication sign, ...), castext
 (`{@...@}`, `{#...#}`, `[[if]]`, `[[foreach]]`, `[[define]]`, `[[comment]]`,
 `[[lang]]`), math mode detection for `{@...@}`, and Markdown texts including
-Markdown's backslash escapes. `plot()` in castext (also `{@plot(...)@}` in
+Markdown's backslash escapes (as in Moodle's MarkdownExtra: a backslash
+before a character it does not escape, such as `\,` or `\;`, stays). `plot()` in castext (also `{@plot(...)@}` in
 the feedback) writes its SVG to `.cache/plots/` (emptied at server start),
 served under `/plots/`; gnuplot is taken from the Maxima installation
 (`<maxima>/gnuplot/bin/gnuplot.exe`), else from the PATH. In Markdown, write math as `\\\( ... \\\)`:
@@ -836,6 +837,37 @@ STACK detects math mode for `{@...@}` only after three backslashes (with
 formula). HTML blocks inside Markdown (lines starting with `<p>`, `<div>`,
 ...) keep single backslashes. Other castext blocks are shown as text. Input
 validation and the exact Moodle layout are not reproduced.
+
+### Moodle (gitsync)
+
+For a question file in a [qbank_gitsync](https://github.com/maths/qbank_gitsync)
+repository (a git repository with a `*_question_manifest.json`, made by
+gitsync's `createrepo.php`), the rail of the editor shows the button
+**Moodle**. It replaces the editor (like **Tests**) by the view of the
+repository:
+
+- course and question bank, links to the bank and to the versions of the
+  open question in Moodle;
+- the questions of the repository with their state: *in Moodle*, *changed,
+  not committed*, *committed, not imported*, *new, not in Moodle yet*,
+  *deleted, not committed* (click a row to open the question). The file tree
+  marks them with ● (changed), ↑ (to import), + (new) and ✕ (deleted);
+- **Commit**: commits all changes of the repository (`git add -A`) with a
+  message (suggested from the changed questions); the workbench's backups
+  (`.workbench-history/`, `*.xml.bak`) are added to `.gitignore`;
+- **Import to Moodle** / **Export from Moodle**: runs gitsync's
+  `importrepotomoodle.php` / `exportrepofrommoodle.php` for the whole
+  repository. Both need a repository without uncommitted changes. The output
+  is shown; gitsync's question "Abort? y/n" after its summary is answered
+  with **Continue** or **Abort**. After an export the changes from Moodle
+  appear as *changed, not committed*: look at them and commit them.
+
+gitsync's command line scripts are expected in `gitsync/cli` next to the
+meclib repository (`.../GitHub/gitsync`), PHP on the PATH; otherwise set
+`"gitsync_cli"` and `"php"` in `workbench_config.local.json`. The Moodle
+URL and the web service token come from gitsync's own `cli/config.php`; the
+workbench never reads that file, it only passes the repository, the
+manifest and the instance name (`-r`, `-f`, `-i`).
 
 ## Tests
 
@@ -1053,6 +1085,14 @@ Set up once per computer:
    workbench also starts the containers itself on the first such run. `python stackapi.py down` stops
    them (they use memory while running), `python stackapi.py status` reports.
 
+**Several STACK versions**: each `build --stack <number>` keeps its images
+and records them in `.cache/stackapi/settings-<number>.json`. The API follows
+the STACK version chosen in the header of the workbench: before a run with the
+API the workbench switches the containers to the images of that version
+(`docker compose up -d` with a rewritten compose file, a few seconds, no build).
+If that version was not built, the run stops with the `build` command to use.
+On the command line: `python stackapi.py up --stack <number>`.
+
 When the Moodle server gets a new STACK or Maxima version, add the
 `config/stack/<number>/` folder if needed and run `build` again with the new
 versions; the compose file then uses the new images. Old images stay until
@@ -1092,6 +1132,8 @@ instead.
   proxies whitelisted GitHub files with the correct content type (GitHub's
   raw files are served as plain text, which browsers refuse to run as
   scripts)
+- `gitsync_wb.py` - gitsync repositories: state of the questions, commit,
+  runs of gitsync's import and export scripts (the Moodle view)
 - `qfile.py` - question files: reading, writing back only the edited fields,
   new questions from the template
 - `stack_question.py` - evaluates question variables and castext with Maxima

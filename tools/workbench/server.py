@@ -85,6 +85,13 @@ Endpoints
   POST /api/q/stackgrade    {path, index, seed, src, lang, runs: [{testcase, answers}]} answers of
                             question tests graded by STACK itself (STACK API in Docker, stackapi.py)
   GET  /api/stackapi/status the STACK API: built, running, versions
+  GET  /api/git/status?path=P  the gitsync repository of the question file P (gitsync_wb.py): Moodle
+                            course and bank, state of its questions, uncommitted changes; current: P
+  GET  /api/git/job         the running (or last) gitsync run: state, output, prompt
+  POST /api/git/commit      {path, message} commits all changes of the repository of path
+  POST /api/git/run         {path, action: import | export} starts gitsync's import into / export
+                            from Moodle (refused with uncommitted changes or while a run is going)
+  POST /api/git/answer      {go_on} answers the run's "Abort? y/n" question; /api/git/stop stops it
   POST /api/q/qtest         {path, index, rev, op: add | replace | delete | describe, testcase?,
                             description?, inputs?, expected?} STACK question tests (<qtest>); eval
                             returns the tests with the values of their inputs ("qtests")
@@ -147,6 +154,7 @@ sys.path.insert(0, str(HERE))
 import scenes_to_maxima  # noqa: E402  (fixture generator, same folder)
 import mtests  # noqa: E402
 import stackapi  # noqa: E402
+import gitsync_wb  # noqa: E402
 import stack_question  # noqa: E402
 import qfile  # noqa: E402
 import rules  # noqa: E402
@@ -896,6 +904,10 @@ class Handler(SimpleHTTPRequestHandler):
         query = urllib.parse.parse_qs(parsed.query)
         if parsed.path == "/api/q/progress":
             return self.send_json(progress_reply(query))
+        if parsed.path == "/api/git/status":
+            return self.send_json(self.git_status(query.get("path", [""])[0]))
+        if parsed.path == "/api/git/job":
+            return self.send_json(gitsync_wb.job_view())
         if parsed.path == "/api/config":
             cfg = load_config()
             cfg["local_branch"] = git_branch()
@@ -924,7 +936,7 @@ class Handler(SimpleHTTPRequestHandler):
         if parsed.path == "/api/usage":
             return self.send_json(scene_usage())
         if parsed.path == "/api/stackapi/status":
-            return self.send_json(stackapi.status())
+            return self.send_json(stackapi.status(current_stack()))
         if parsed.path == "/api/mtests":
             return self.send_json(mtests.listing(MAXIMA_TESTS))
         if parsed.path == "/api/mtests/tex":
@@ -980,9 +992,59 @@ class Handler(SimpleHTTPRequestHandler):
             if path.is_dir():
                 files = sorted(str(p.relative_to(path)).replace("\\", "/") for p in path.rglob("*.xml")
                                if not any(part.startswith(".") for part in p.relative_to(path).parts))
+            gitstate = {}
+            if path.is_dir():
+                try:
+                    gitstate = gitsync_wb.file_states(path)
+                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                    gitstate = {}
             folders.append({"path": str(path.resolve() if path.exists() else path), "source": source,
-                            "exists": path.is_dir(), "files": files})
+                            "exists": path.is_dir(), "files": files, "gitstate": gitstate})
         return {"folders": folders, "recent": STATE.data["recent"]}
+
+    # ---------------------------------------------------------------- gitsync (gitsync_wb.py)
+    def git_repo(self, path):
+        """The gitsync repository of a question file in one of the question folders, or None."""
+        target = allowed_path(load_config(), path)
+        return gitsync_wb.find_repo(target)
+
+    def git_status(self, path):
+        """GET /api/git/status?path=<question file>: {repo: null} or the repository with the state of
+        its questions (gitsync_wb.repo_info) and the file's own entry (current)."""
+        try:
+            repo = self.git_repo(path)
+            if not repo:
+                return {"repo": None}
+            info = gitsync_wb.repo_info(repo)
+            rel = Path(path).resolve().relative_to(repo.resolve()).as_posix()
+            info["current"] = next((q for q in info["questions"] if q["path"] == rel), None)
+            return info
+        except (ValueError, OSError, RuntimeError, subprocess.SubprocessError, IndexError) as err:
+            return {"repo": None, "error": str(err)}
+
+    def git_post(self, path):
+        """POST /api/git/commit {path, message}, /api/git/run {path, action: import|export},
+        /api/git/answer {go_on: true|false}, /api/git/stop."""
+        req = json.loads(self.read_body() or "{}")
+        try:
+            if path == "/api/git/answer":
+                ok = gitsync_wb.JOB.answer(bool(req.get("go_on"))) if gitsync_wb.JOB else False
+                return self.send_json(dict(gitsync_wb.job_view(), answered=ok))
+            if path == "/api/git/stop":
+                if gitsync_wb.JOB and gitsync_wb.JOB.state in ("running", "prompt"):
+                    gitsync_wb.JOB.stop()
+                return self.send_json(gitsync_wb.job_view())
+            repo = self.git_repo(req.get("path", ""))
+            if not repo:
+                return self.send_json({"error": "not in a gitsync repository"}, 400)
+            if path == "/api/git/commit":
+                out = gitsync_wb.commit(repo, req.get("message", ""))
+                return self.send_json({"output": out, "status": gitsync_wb.repo_info(repo)})
+            if path == "/api/git/run":
+                return self.send_json(gitsync_wb.start(load_config(), repo, req.get("action", "")))
+            return self.send_json({"error": "unknown"}, 404)
+        except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as err:
+            return self.send_json({"error": str(err)}, 400)
 
     def mtests_run(self):
         """POST /api/mtests/run: one Maxima test file, run case by case (mtests.run_code)."""
@@ -1094,9 +1156,9 @@ class Handler(SimpleHTTPRequestHandler):
         text, _ = qfile.read_file(target)
         a, b, _ = qfile.question_span(text, int(req["index"]))
         seed = int(req.get("seed", 1))
-        PROGRESS.update(busy=True, since=time.time(), phase="STACK API: starting the containers (Docker)")
+        PROGRESS.update(busy=True, since=time.time(), phase="STACK API: starting the containers (Docker; switching to the STACK version of the header if needed)")
         try:
-            info = stackapi.up()
+            info = stackapi.up(version=current_stack())
             for strip in (False, True):
                 q = stack_test_question(text[a:b], seed, req.get("testcases"), req.get("src", "local"), cfg, strip_lang=strip)
                 xml = '<?xml version="1.0" encoding="UTF-8"?>\n<quiz>\n' + q + '\n</quiz>\n'
@@ -1144,9 +1206,9 @@ class Handler(SimpleHTTPRequestHandler):
         answers = req.get("answers") or {}
         base = stackapi.URL.rstrip("/") + "/"
         t0 = time.time()
-        PROGRESS.update(busy=True, since=t0, phase="STACK API: starting the containers (Docker)")
+        PROGRESS.update(busy=True, since=t0, phase="STACK API: starting the containers (Docker; switching to the STACK version of the header if needed)")
         try:
-            info = stackapi.up()
+            info = stackapi.up(version=current_stack())
             set_phase("STACK API: STACK compiles the question and grades the answers (variant %d)" % seed)
             _secs, r = stackapi.call("grade", {"questionDefinition": xml, "seed": seed, "answers": answers, "lang": lang})
             if "isgradable" not in r:
@@ -1201,7 +1263,7 @@ class Handler(SimpleHTTPRequestHandler):
         q = api_includes(q, req.get("src", "local"), cfg)
         xml = '<?xml version="1.0" encoding="UTF-8"?>\n<quiz>\n' + q + '\n</quiz>\n'
         try:
-            info = stackapi.up()
+            info = stackapi.up(version=current_stack())
         except (RuntimeError, OSError, subprocess.SubprocessError) as err:
             return {"error": str(err)}
         out = []
@@ -1602,6 +1664,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({"error": "no folder dialog available (%s) - type or paste the path instead" % err}, 400)
         if parsed.path == "/api/mtests/run":
             return self.mtests_run()
+        if parsed.path.startswith("/api/git/"):
+            return self.git_post(parsed.path)
         if parsed.path == "/api/q/cancel":
             # not in question_post: answered at once, while the test run goes on in another thread
             cancel_run(json.loads(self.read_body() or "{}").get("token"))

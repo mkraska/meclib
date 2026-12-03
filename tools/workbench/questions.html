@@ -111,6 +111,19 @@
   /* Tests column (instead of the editor): deployed variants and question tests */
   /* the editor bar in the Tests view: its own buttons and jump list */
   #sideEdit.tests .edonly, #sideEdit:not(.tests) .tvonly { display: none !important; }
+  #sideEdit.git .edonly, #sideEdit.git .tvonly, #sideEdit.git #testsToggle, #sideEdit.tests #gitToggle,
+  #sideEdit:not(.git) .gitonly { display: none !important; }
+  #sideEdit .gitonly { display: flex; flex-direction: column; gap: 4px; }
+  #gitView .gstate { display: inline-block; min-width: 7.5em; font-size: 12px; }
+  #gitView .gs-ok { color: #4a7a4a; } #gitView .gs-modified { color: #b06a00; font-weight: 600; }
+  #gitView .gs-toimport { color: #1b5fa8; font-weight: 600; } #gitView .gs-new { color: #7a3fa0; font-weight: 600; }
+  #gitView .gs-deleted { color: #a03030; font-weight: 600; }
+  #gitView table.gtab { border-collapse: collapse; width: 100%; font-size: 13px; }
+  #gitView table.gtab td, #gitView table.gtab th { padding: 3px 6px; border-bottom: 1px solid #e3e6ea; text-align: left; vertical-align: top; }
+  #gitView table.gtab tr.cur td { background: #eef4fb; } #gitView table.gtab tr[data-path] { cursor: pointer; }
+  #gitView table.gtab tr[data-path]:hover td { background: #f4f7fa; }
+  #gitOut { max-height: 420px; overflow: auto; background: #f7f7f5; border: 1px solid #ddd; padding: 6px 8px; font-size: 12px; white-space: pre-wrap; }
+  #gitPrompt { margin: 6px 0; padding: 6px 9px; background: #fbf1dc; border: 1px solid #e3c98f; border-radius: 4px; }
   #sideEdit .tvonly { display: flex; flex-direction: column; gap: 4px; }
   #sideEdit .tvonly .pair { display: flex; gap: 3px; }
   #tvTools button.qfail { background: #f8dcda; color: var(--err); border-color: #e3a19b; }
@@ -163,14 +176,15 @@
   .apbadge.failed { background: #f6dcdc; color: #a02020; }
   table.vtab tr.aprow th { padding-top: 0; } table.vtab button.tc.apok { background: #dcefdc; color: var(--ok); opacity: 1; }
   table.vtab button.tc.apbtn:not(:disabled) { background: #fbf1dc; color: #a35a00; font-weight: bold; }
+  #gitToggle.need { background: #e3eefa; color: #1b5fa8; border-color: #9bbbe3; font-weight: 600; }
   #testsToggle.need { background: #f8dcda; color: var(--err); border-color: #e3a19b; font-weight: 600; }
   #varSurvey.need, table.vtab button.tc.plus.qfail { background: #f8dcda; color: var(--err); border-color: #e3a19b; font-weight: 600; }
   #sidePreview .pair.chk button { padding: 2px 0; font-size: 10.5px; letter-spacing: -0.2px; }
   #prevToggle.on { background: #55554f; color: #fff; border-color: #55554f; }
   #stopRun:not(:disabled) { background: #c0392b; color: #fff; border-color: #a93226; font-weight: 600; }
   table.vtab .rowrun { padding-left: 8px; }
-  #testView .tvbox { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 0 0 10px; }
-  #testView .tvrow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
+  #testView .tvbox, #gitView .tvbox { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 0 0 10px; }
+  #testView .tvrow, #gitView .tvrow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
   #testView .tvrow input[type=number] { width: 4.5em; }
   table.vtab { width: 100%; border-collapse: collapse; font-size: 12.5px; }
   table.vtab th { text-align: left; font-weight: 400; color: var(--muted); padding: 2px 4px; }
@@ -451,6 +465,13 @@
     <button id="snippetBtn" class="edonly" title="insert a text snippet at the cursor (templates/snippets/)">Snippet</button>
     <button id="toGraphic" class="edonly" title="open the question's graphic (first [[jsxgraph]] block, evaluated initdata) on the Graphic page">Graphic ↗</button>
     <button id="testsToggle" title="question tests and deployed variants (instead of the editor); red: something to do">Tests</button>
+    <button id="gitToggle" hidden title="the gitsync repository of this question: state of its questions, commit, import into Moodle, export from Moodle (instead of the editor)">Moodle</button>
+    <div class="gitonly">
+      <button id="gitCommit" title="commit all changes of the repository (git add -A, git commit) - import and export need a clean state">Commit</button>
+      <button id="gitImport" title="gitsync: import the committed changes into Moodle (new versions of the changed questions, new questions)">Import to Moodle</button>
+      <button id="gitExport" title="gitsync: export the questions from Moodle into the repository (changes made in Moodle); commit them afterwards">Export from Moodle</button>
+      <button id="gitStop" disabled title="stop the gitsync run">Stop</button>
+    </div>
     <div class="tvonly">
       <button id="prevToggle" title="Maxima: a test cell or row runs in the preview (route in the test details); off: fast run without the preview">preview</button>
       <button id="varRunTests" title="run all question tests on every deployed variant">Tests on deployed</button>
@@ -500,6 +521,20 @@
           <button type="button" id="addPrt" class="small" title="new PRT without an input (e.g. a further check of a graphic); [[feedback:..]] goes to the cursor in the question text">+ PRT ...</button></details>
         <p class="hint">Changes are saved to the file automatically (a copy of the file as it was when
           opened: <code>.bak</code> next to it). Ctrl+Enter: save, evaluate and update the preview.</p>
+      </div>
+      <div id="gitView" hidden>
+        <div class="tvbox"><div id="gitHead"></div></div>
+        <div class="tvbox" id="gitCommitBox" hidden>
+          <div class="tvrow"><b>Commit</b><input id="gitMsg" style="flex:1; min-width: 20em" placeholder="message">
+            <button id="gitCommitOk" class="small primary">Commit</button><button id="gitCommitCancel" class="small">Cancel</button></div>
+          <div id="gitCommitFiles" class="hint"></div>
+        </div>
+        <div class="tvbox"><div class="tvrow"><b>gitsync run</b><span id="gitRunInfo" class="hint"></span></div>
+          <div id="gitPrompt" hidden><span id="gitPromptText"></span>
+            <button id="gitGoOn" class="small primary">Continue</button> <button id="gitAbort" class="small">Abort</button></div>
+          <pre id="gitOut" class="hint">(no run yet)</pre></div>
+        <div class="tvbox"><div class="tvrow"><b>Questions in the repository</b><span id="gitCount" class="hint"></span></div>
+          <table id="gitTable" class="gtab"></table></div>
       </div>
       <div id="testView" hidden>
         <div class="tvrow"><span id="testsNeed" class="hint"></span></div>
@@ -760,7 +795,9 @@ async function loadFolders() {
     };
     for (const f of d.files) {
       const cut = f.lastIndexOf("/"), full = d.path + "/" + f;
-      (cut < 0 ? root : branch(f.slice(0, cut))).children.push({ id: "f:" + full, label: f.slice(cut + 1).replace(/\.xml$/i, ""), title: full, key: full,
+      const gs = (d.gitstate || {})[f];
+      (cut < 0 ? root : branch(f.slice(0, cut))).children.push({ id: "f:" + full, label: f.slice(cut + 1).replace(/\.xml$/i, ""),
+        hint: gs ? GIT_MARK[gs] : "", title: full + (gs ? GIT_TIP.set(full, "\ngitsync: " + GIT_LABEL[gs]).get(full) : (GIT_TIP.delete(full), "")), key: full,
         onClick: () => { setFolder(d.path); openFile(full); } });
     }
     if (!d.files.length) root.children.push({ id: "q:" + d.path + "#none", label: "no .xml files" });
@@ -810,7 +847,7 @@ function applyFileStates() {
   for (const li of document.querySelectorAll("#folders li[data-key]")) {
     const st = fileStates.get(stateKey(li.dataset.key));
     li.classList.remove("rs-required", "rs-recommended", "rs-hint", "rs-ok");
-    let tip = li.dataset.key;
+    let tip = li.dataset.key + (GIT_TIP.get(li.dataset.key) || "");
     if (st && st.level) {
       li.classList.add("rs-" + st.level);
       const c = st.counts || {};
@@ -823,7 +860,7 @@ function applyFileStates() {
   }
 }
 // after the review of the open question (it changed, or was loaded): its file's state again
-function refreshFileState() { if (file) loadFileStates([file.path], true); }
+function refreshFileState() { if (file) loadFileStates([file.path], true); loadGit(); }
 function samePath(a, b) { return String(a).replace(/\\/g, "/").toLowerCase() === String(b).replace(/\\/g, "/").toLowerCase(); }
 function setFolder(path, quiet) {
   currentFolder = path;
@@ -872,6 +909,7 @@ function showFile(data) {
     list.appendChild(li);
   }
   markSelected();
+  loadGit();
 }
 function markSelected() {
   for (const li of $("qlist").children) li.classList.toggle("sel", Number(li.dataset.index) === qindex);
@@ -2528,7 +2566,125 @@ function renderTests() {
 let variantsData = null;          // {variants: [{seed, note: {de, en}, error}], random, has_note}
 const seedResults = {};           // seed -> {testcase: pass}
 let lastBatchTiming = null;       // times of the last runBatch, shown in the test messages
+// ---------------------------------------------------------------- gitsync (a question in a gitsync repository)
+// GET /api/git/status: the repository of the open question (manifest of qbank_gitsync) with the state
+// of its questions; the view "Moodle" (instead of the editor) commits and runs gitsync's import into
+// and export from Moodle (POST /api/git/...), its "Abort? y/n" questions answered here
+const GIT_LABEL = { ok: "in Moodle", modified: "changed, not committed", toimport: "committed, not imported",
+  new: "new, not in Moodle yet", deleted: "deleted, not committed" };
+const GIT_MARK = { modified: "●", toimport: "↑", new: "+", deleted: "✕" };
+const GIT_TIP = new Map();      // file -> "\ngitsync: ..." (tooltip line in the file tree)
+let gitInfo = null, gitPoll = null;
+async function loadGit() {
+  if (!file) { gitInfo = null; gitToggleState(); return; }
+  try {
+    const r = await (await fetch("/api/git/status?path=" + encodeURIComponent(file.path))).json();
+    gitInfo = r.repo ? r : null;
+  } catch (e) { gitInfo = null; }
+  gitToggleState();
+  if (!$("gitView").hidden) { if (gitInfo) renderGit(); else showGitView(false); }
+}
+function gitToggleState() {
+  const b = $("gitToggle"), inGit = !$("gitView").hidden;
+  b.hidden = !gitInfo && !inGit;
+  b.textContent = inGit ? "Editor" : "Moodle";
+  const todo = gitInfo ? gitInfo.questions.filter((q) => q.state !== "ok").length : 0;
+  b.classList.toggle("need", !inGit && todo > 0);
+  b.title = inGit ? "back to the editor" : "the gitsync repository of this question: commit, import into Moodle, export from Moodle" +
+    (todo ? `\n${todo} question(s) not in Moodle as they are here` : "");
+}
+function showGitView(on) {
+  if (on && !$("testView").hidden) showTestsView(false);
+  $("gitView").hidden = !on; $("editView").hidden = on;
+  $("sideEdit").classList.toggle("git", on);
+  gitToggleState();
+  if (on) { renderGit(); fetch("/api/git/job").then((r) => r.json()).then(gitShowJob).catch(() => {}); }
+  else refreshEditors();
+}
+function renderGit() {
+  const g = gitInfo;
+  if (!g) return;
+  const cur = g.current;
+  $("gitHead").innerHTML = `<div class="tvrow"><b>${esc(g.course || "")}</b><span>· ${esc(g.module || "")}</span>` +
+    `<span class="hint">· ${esc(g.moodleurl || "")} (instance ${esc(g.instance)})</span></div>` +
+    `<div class="tvrow">` + (g.bank_url ? `<a href="${esc(g.bank_url)}" target="_blank" rel="noopener">question bank in Moodle ↗</a>` : "") +
+    (cur && cur.url ? ` <a href="${esc(cur.url)}" target="_blank" rel="noopener" title="versions of this question in Moodle (history)">this question in Moodle ↗</a>` : "") +
+    (cur ? ` <span class="gstate gs-${cur.state}">this question: ${esc(GIT_LABEL[cur.state])}${cur.version ? " (version " + cur.version + ")" : ""}</span>` : "") + `</div>` +
+    `<div class="hint">repository ${esc(g.repo)} · last commit ${esc(g.last_commit || "-")}` +
+    (g.changes ? ` · <b>${g.changes} file(s) not committed</b>` : "") +
+    (g.other_changes.length ? " (" + esc(g.other_changes.slice(0, 4).join(", ")) + (g.other_changes.length > 4 ? ", ..." : "") + ")" : "") + `</div>`;
+  const n = (s) => g.questions.filter((q) => q.state === s).length;
+  $("gitCount").textContent = `${g.questions.length} question(s)` + ["modified", "deleted", "new", "toimport"].filter(n)
+    .map((s) => ` · ${n(s)} ${GIT_LABEL[s]}`).join("");
+  const order = { modified: 0, deleted: 1, new: 2, toimport: 3, ok: 4 };
+  const rows = g.questions.slice().sort((a, b) => (order[a.state] - order[b.state]) || a.path.localeCompare(b.path));
+  $("gitTable").innerHTML = "<tr><th>state</th><th>question</th><th>file</th><th>version</th><th></th></tr>" + rows.map((q) =>
+    `<tr data-path="${esc(q.path)}" class="${cur && cur.path === q.path ? "cur" : ""}"><td><span class="gstate gs-${q.state}">${esc(GIT_LABEL[q.state])}</span></td>` +
+    `<td>${esc(q.name)}</td><td class="hint">${esc(q.path)}</td><td>${q.version || ""}</td>` +
+    `<td>${q.url ? `<a href="${esc(q.url)}" target="_blank" rel="noopener" title="in Moodle (versions)">↗</a>` : ""}</td></tr>`).join("");
+  for (const tr of $("gitTable").querySelectorAll("tr[data-path]"))
+    tr.addEventListener("click", (ev) => { if (ev.target.tagName !== "A" && q0(tr)) openFile(gitInfo.repo + "/" + tr.dataset.path); });
+  const busy = gitPoll !== null;
+  $("gitCommit").disabled = busy || !g.changes; $("gitImport").disabled = busy || !!g.changes; $("gitExport").disabled = busy || !!g.changes;
+  $("gitImport").title = g.changes ? "commit first: import and export need a repository without uncommitted changes" :
+    "gitsync: import the committed changes into Moodle (new versions of the changed questions, new questions)";
+  $("gitExport").title = g.changes ? $("gitImport").title :
+    "gitsync: export the questions from Moodle into the repository (changes made in Moodle); commit them afterwards";
+}
+const q0 = (tr) => tr && tr.dataset.path;
+async function gitCommitAsk() {
+  if (!(await flush())) return;
+  await loadGit();
+  if (!gitInfo || !gitInfo.changes) return;
+  const ch = gitInfo.questions.filter((q) => q.state === "modified" || q.state === "deleted" || (q.state === "new" && gitInfo.changes));
+  const names = ch.map((q) => q.name || q.path.split("/").pop().replace(/\.xml$/, ""));
+  $("gitMsg").value = names.length ? names.slice(0, 3).join(", ") + (names.length > 3 ? ` and ${names.length - 3} more` : "") : "";
+  $("gitCommitFiles").textContent = gitInfo.changes + " file(s): " + ch.map((q) => q.path).concat(gitInfo.other_changes).join(", ");
+  $("gitCommitBox").hidden = false;
+  $("gitMsg").focus(); $("gitMsg").select();
+}
+async function gitCommitDo() {
+  try {
+    const r = await postJSON("/api/git/commit", { path: file.path, message: $("gitMsg").value });
+    $("gitCommitBox").hidden = true;
+    $("gitOut").textContent = r.output || "committed";
+    $("gitRunInfo").textContent = "commit";
+    gitInfo = Object.assign(r.status, { current: gitInfo && gitInfo.current });
+    loadGit(); loadFolders();
+  } catch (e) { showMessages([{ cls: "err", text: "Commit failed: " + e.message }], true); }
+}
+async function gitRun(action) {
+  if (!(await flush())) return;
+  try {
+    const v = await postJSON("/api/git/run", { path: file.path, action });
+    gitShowJob(v);
+  } catch (e) { showMessages([{ cls: "err", text: "gitsync " + action + ": " + e.message }], true); }
+}
+async function gitAnswer(goOn) {
+  try { gitShowJob(await postJSON("/api/git/answer", { go_on: goOn })); } catch (e) { /* run ended */ }
+}
+function gitShowJob(v) {
+  if (!v || v.state === "none") return;
+  const out = $("gitOut"), atEnd = out.scrollTop + out.clientHeight >= out.scrollHeight - 20;
+  out.textContent = v.output || "";
+  if (atEnd) out.scrollTop = out.scrollHeight;
+  const label = { running: "running", prompt: "waiting for your answer", done: "finished", failed: "failed (exit code " + v.code + ")", stopped: "stopped" }[v.state] || v.state;
+  $("gitRunInfo").textContent = `${v.action === "import" ? "import into Moodle" : "export from Moodle"} - ${label} (${v.seconds} s)`;
+  $("gitPrompt").hidden = v.state !== "prompt";
+  if (v.state === "prompt") $("gitPromptText").textContent = "gitsync asks: " + v.prompt + " - read the summary above. ";
+  const active = v.state === "running" || v.state === "prompt";
+  $("gitStop").disabled = !active;
+  if (active && gitPoll === null) gitPoll = setInterval(() => fetch("/api/git/job").then((r) => r.json()).then(gitShowJob).catch(() => {}), 800);
+  if (!active && gitPoll !== null) {
+    clearInterval(gitPoll); gitPoll = null;
+    loadFolders();
+    if (v.action === "export" && file) openFile(file.path, qindex);      // the files may have changed
+    else loadGit();
+  }
+  if (gitInfo) renderGit();
+}
 function showTestsView(on) {
+  if (on && !$("gitView").hidden) showGitView(false);
   $("testView").hidden = !on; $("editView").hidden = on;
   $("sideEdit").classList.toggle("tests", on);
   store(QSTORE_KEY, { testsView: on });
@@ -3158,7 +3314,9 @@ function showRunSettings() {
     ? `STACK itself (STACK API in Docker: STACK ${(stackApi.settings || {}).release || ""}, Maxima ${(stackApi.settings || {}).maxima || ""}) ` +
       "for Check (STACK's validation and feedback, no route through the PRTs) and the question tests; " +
       "STACK compiles the question first (once per variant), which takes seconds to a minute with large includes"
-    : "STACK API not built yet - in tools/workbench: python stackapi.py build --maxima <the server's Maxima, e.g. 5.45.1> (Docker Desktop running), see README") +
+    : "STACK API not built yet for the STACK version chosen in the header - in tools/workbench: python stackapi.py build " +
+      "--stack <its number, e.g. 2026111800> --maxima <the server's Maxima, e.g. 5.45.1> (Docker Desktop running), see README" +
+      (stackApi && stackApi.versions && stackApi.versions.length ? " (built: " + stackApi.versions.join(", ") + ")" : "")) +
     "; in test mode Check stays in the workbench";
   $("prevToggle").classList.toggle("on", runPreview); $("prevToggle").disabled = runEngine === "api";
   $("stopRun").disabled = !runCtl || runCtl.stopped;
@@ -3548,6 +3706,14 @@ function restore(text, tag, store) {
   return text.replace(new RegExp("@@" + tag + "(\\d+)@@", "g"), (m, i) => store[+i]);
 }
 
+// Moodle's Markdown (Michelf MarkdownExtra) knows backslash escapes only for these characters;
+// marked (CommonMark) takes a backslash before any punctuation as escape and drops it, so \, in
+// \\\(A={@a@}\,\mathrm{mm}\\\) became a visible comma (TM3 11 T03). Such a backslash is doubled
+// for marked, which then keeps it, as Moodle does. (tests/test_markdown_escapes.py)
+const MDX_ESCAPABLE = "\\`*_{}[]()>#+-.!:|";
+function mdxEscapes(t) {
+  return t.replace(/\\([\s\S])/g, (m, c) => (MDX_ESCAPABLE.includes(c) || !/[!-\/:-@[-`{-~]/.test(c)) ? m : "\\\\" + c);
+}
 // castext output (already evaluated by Maxima) -> HTML with slots for graphics and inputs
 function toHTML(text, format, blocks) {
   // images embedded in the question file (<file> elements, referenced as @@PLUGINFILE@@/name)
@@ -3568,6 +3734,7 @@ function toHTML(text, format, blocks) {
     // placeholder first, so an underscore next to one is inside a word and starts or ends no
     // emphasis: \(\|Q\|_\max\) ... \(\|M\|_\max\) stays as it is. marked would read the two _ as
     // <em>...</em>; such an underscore is escaped for it.
+    t = mdxEscapes(t);
     t = t.replace(/(\\[\\`*_{}\[\]()>#+\-.!:|])_|_(?=\\[\\`*_{}\[\]()>#+\-.!:|])/g, (m, esc) => (esc || "") + "\\_");
     t = window.marked.parse(t);
     t = t.replace(/&#92;/g, "\\").replace(/&#40;/g, "(").replace(/&#91;/g, "[").replace(/&#123;/g, "{")
@@ -3962,8 +4129,10 @@ async function start() {
   fillSelect($("src"), srcEntries, savedSel.src);
   fillSelect($("jsx"), Object.keys(config.jsxgraph).map((k) => [k, k]), savedSel.jsx);
   fillSelect($("mathjax"), Object.keys(config.mathjax).map((k) => [k, k]), savedSel.mathjax);
-  fetch("/api/stackapi/status").then((r) => r.json()).then((st) => { stackApi = st; showRunSettings(); renderTests(); }).catch(() => {});
-  F.initHeader(config, { onStack: () => { if (result) evaluate(false); }, onMaxima: () => { if (result) evaluate(false); } });
+  // the STACK API follows the STACK version of the header (stackapi.status(<version>): built or not)
+  const loadStackApi = () => fetch("/api/stackapi/status").then((r) => r.json()).then((st) => { stackApi = st; showRunSettings(); renderTests(); }).catch(() => {});
+  loadStackApi();
+  F.initHeader(config, { onStack: () => { loadStackApi(); if (result) evaluate(false); }, onMaxima: () => { if (result) evaluate(false); } });
   const mj = document.createElement("script"); mj.type = "text/x-mathjax-config";
   mj.text = 'MathJax.Hub.Config({messageStyle: "none", tex2jax: {inlineMath: [["\\\\(","\\\\)"]], displayMath: [["\\\\[","\\\\]"]], processEscapes: true}});';
   document.head.appendChild(mj);
@@ -4118,6 +4287,16 @@ $("saveAs").addEventListener("click", async () => {
   catch (e) { showMessages([{ cls: "err", text: e.message }]); }
 });
 $("testsToggle").addEventListener("click", () => showTestsView($("testView").hidden));
+$("gitToggle").addEventListener("click", () => showGitView($("gitView").hidden));
+$("gitCommit").addEventListener("click", gitCommitAsk);
+$("gitCommitOk").addEventListener("click", gitCommitDo);
+$("gitCommitCancel").addEventListener("click", () => { $("gitCommitBox").hidden = true; });
+$("gitMsg").addEventListener("keydown", (ev) => { if (ev.key === "Enter") gitCommitDo(); });
+$("gitImport").addEventListener("click", () => gitRun("import"));
+$("gitExport").addEventListener("click", () => gitRun("export"));
+$("gitStop").addEventListener("click", () => postJSON("/api/git/stop", {}).then(gitShowJob).catch(() => {}));
+$("gitGoOn").addEventListener("click", () => gitAnswer(true));
+$("gitAbort").addEventListener("click", () => gitAnswer(false));
 $("varSurvey").addEventListener("click", surveyVariants);
 $("optApprovalFp").checked = stored(QSTORE_KEY).approvalFp !== false;
 $("optApprovalFp").addEventListener("change", () => { store(QSTORE_KEY, { approvalFp: $("optApprovalFp").checked }); renderVariants(); });

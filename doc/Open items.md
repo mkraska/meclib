@@ -86,6 +86,11 @@ Environment facts:
   - Review the coding style throughout.
   - Use named sets of options consistently. That alone should reduce the code size without loss of readability.
 
+- STACK 4.15.0 (2026-12-02): `config/stack/2026111800/` added; offline Maxima tests pass (395/395); no question under
+  Documents\STACK hits the breaking items of the release notes. Still to do: graphic scenes with JSXGraph 1.14.3,
+  STACK API build for 2026111800 and question tests with it, syntax help (`STACK_TAGS` in build_help.py), record the
+  version in config/README.md, Maxima/tests/README.md and History (wiki page "Testing a new STACK version").
+
 ### Workbench
 
 See "Planned" in `tools/workbench/README.md`: folder tree, review of a whole folder, templates, editor assistants, bulk edits, gitsync split files, and more.
@@ -170,6 +175,14 @@ See "Planned" in `tools/workbench/README.md`: folder tree, review of a whole fol
   - Rule key e.g. `layout.input-font`, wiki entry with the snippet.
 
 ### Feedback functions (from earlier sessions, still open)
+
+- New function `disp_units(ex, [unit])` (Martin, 2026-12-03): display of a quantity defined as a product
+  (`A1: 3*cm`) as `stackunits(n, u)`, so that STACK sets `3\,\mathrm{cm}`; a plain product shows as `3 \mathrm{c}\mathrm{m}`
+  without a gap (question option multiplication sign "none", checked in Moodle). Optional 2nd argument: display in
+  that unit (`disp_units(A1, mm)`, via `stack_unit_si_to_si_base`). Numbers that are whole after conversion show without
+  decimals. Prototype in the question variables of TM3 11 01 (works in Workbench and STACK API); to do: move into
+  `fb_value.mac` (or its own file), wiki page, check a pure number (prototype shows `3,0`), then remove the local
+  definition from TM3 11 01. Possibly a Workbench rule that finds `{@x@}` in question texts where `x` carries units.
 
 - `fb_unit()`: the check uses `real_numberp()`, which exists only with the STACK library. Offline without it, the check falls through. This is harmless in STACK.
 - `fb_coeffs()`: the convention "description without a trailing space" is to be documented on its own wiki page `fb_coeffs()`.
