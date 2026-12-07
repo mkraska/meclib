@@ -2477,12 +2477,13 @@ function answerText(inp, raw) {
 }
 // STACK's test_answer_note(): the expected note may be a pattern "[a | b)": [ anchors the
 // first note, ) frees the last one, | lists notes that must appear in this order
-function testAnswerNote(expected, actual) {
+// (label: note -> text for the messages, see noteLabel)
+function testAnswerNote(expected, actual, label = (x) => x) {
   let e = String(expected || "").trim();
   if (e === "") return [false, ["expected answer note is empty (use NULL for a PRT that does not run)"]];
   if (e === "()") return [true, []];
   if (!actual.length) return e === "NULL" ? [true, []] : [false, ["got no result"]];
-  if (e === "NULL") return [false, ["expected no result, got " + actual[actual.length - 1]]];
+  if (e === "NULL") return [false, ["expected no result, got " + label(actual[actual.length - 1])]];
   const last = actual[actual.length - 1];
   let anchorStart = false, anchorEnd = true;
   if (e[0] === "[") { anchorStart = true; e = e.slice(1); }
@@ -2491,13 +2492,20 @@ function testAnswerNote(expected, actual) {
   if (e.endsWith(")")) { anchorEnd = false; e = e.slice(0, -1); }
   const notes = e.split("|").map((x) => x.trim());
   const msgs = [];
-  if (anchorStart && notes[0] !== actual[0]) msgs.push(`first note ${actual[0]}, expected ${notes[0]}`);
-  if (anchorEnd && notes[notes.length - 1] !== last) msgs.push(`last note ${last}, expected ${notes[notes.length - 1]}`);
+  if (anchorStart && notes[0] !== actual[0]) msgs.push(`first note ${label(actual[0])}, expected ${label(notes[0])}`);
+  if (anchorEnd && notes[notes.length - 1] !== last) {
+    const exp = notes[notes.length - 1], la = label(last), le = label(exp);
+    // the other branch of the same node: name the node once
+    const nd = (s, n) => (s.startsWith(n + " (node ") ? s.slice(n.length).match(/^ \(node (\d+) (?:true|false)(.*)\)$/) : null);
+    const ma = nd(la, last), me = nd(le, exp);
+    msgs.push(ma && me && ma[1] === me[1] && ma[2] === me[2] ? `last note ${last}, expected ${exp} (node ${ma[1]}${ma[2]})`
+      : `last note ${la}, expected ${le}`);
+  }
   if (msgs.length) return [false, msgs];
   let rest = actual.slice();
   for (const n of notes) {
     const k = rest.findIndex((a) => a.trim() === n);
-    if (k < 0) { msgs.push("missing note " + n); continue; }
+    if (k < 0) { msgs.push("missing note " + label(n)); continue; }
     rest = rest.slice(k + 1);
   }
   return [!msgs.length, msgs];
@@ -2508,6 +2516,20 @@ function fmtScore(x) {
   if (x === null || x === undefined || String(x).trim() === "" || isNaN(Number(x))) return x ?? "";
   const n = Number(x), s = n.toFixed(2);
   return Math.abs(Number(s) - n) < 1e-9 ? s : n.toFixed(4).replace(/0+$/, "");
+}
+// an answer note in test messages with its node: "prt1-2-F (node 2 false: <description of the node,
+// else its test, e.g. S_FB AlgEquiv (l1+l2)/l1*P*N>)" - notes such as prt1-2-F stay from a PRT's
+// old name and say little; the PRTs as saved (they have the descriptions), else as run
+function noteLabel(prt, note) {
+  const p = ((saved && saved.prts) || (result && result.prts) || []).find((x) => x.name === prt);
+  for (const [k, n] of ((p && p.nodes) || []).entries()) for (const br of ["true", "false"]) {
+    if ((n[br + "answernote"] || "").trim() !== String(note).trim()) continue;
+    const short = (s) => { s = String(s || "").trim().replace(/\s+/g, " "); return s.length > 60 ? s.slice(0, 57) + "..." : s; };
+    const what = (n.description || "").trim() ? short(n.description) :
+      [short(n.sans), n.answertest || "", short(n.tans)].filter(Boolean).join(" ");
+    return `${note} (node ${k + 1} ${br}${what ? ": " + what : ""})`;
+  }
+  return note;
 }
 function compareTest(qt, chk) {
   const reasons = [];
@@ -2522,7 +2544,7 @@ function compareTest(qt, chk) {
     const ep = exp.penalty === "" ? num(result.penalty) : num(exp.penalty);
     if (exp.note !== "NULL" && exp.note !== prt + "-bail" && (pen === null || Math.abs(ep - pen) > 1e-6) && ep !== -1)
       reasons.push(`${prt}: penalty ${pen === null ? "-" : fmtScore(pen)}, expected ${fmtScore(ep)}`);
-    const [ok, msgs] = testAnswerNote(exp.note, notes);
+    const [ok, msgs] = testAnswerNote(exp.note, notes, (x) => noteLabel(prt, x));
     if (!ok) reasons.push(`${prt}: ` + msgs.join("; "));
   }
   return { pass: !reasons.length, reasons };
@@ -3708,11 +3730,13 @@ function restore(text, tag, store) {
 
 // Moodle's Markdown (Michelf MarkdownExtra) knows backslash escapes only for these characters;
 // marked (CommonMark) takes a backslash before any punctuation as escape and drops it, so \, in
-// \\\(A={@a@}\,\mathrm{mm}\\\) became a visible comma (TM3 11 T03). Such a backslash is doubled
-// for marked, which then keeps it, as Moodle does. (tests/test_markdown_escapes.py)
-const MDX_ESCAPABLE = "\\`*_{}[]()>#+-.!:|";
+// \\\(A={@a@}\,\mathrm{mm}\\\) became a visible comma (TM3 11 T03). Such a backslash is replaced
+// by a placeholder (MDX_BS) for marked and restored after it: kept as Moodle does, outside and
+// inside HTML blocks (which marked passes on as they are - a doubled backslash stayed doubled
+// there and made \\, a line break, TM1 12 03). (tests/test_markdown_escapes.py)
+const MDX_ESCAPABLE = "\\`*_{}[]()>#+-.!:|", MDX_BS = "\uE000";
 function mdxEscapes(t) {
-  return t.replace(/\\([\s\S])/g, (m, c) => (MDX_ESCAPABLE.includes(c) || !/[!-\/:-@[-`{-~]/.test(c)) ? m : "\\\\" + c);
+  return t.replace(/\\([\s\S])/g, (m, c) => (MDX_ESCAPABLE.includes(c) || !/[!-\/:-@[-`{-~]/.test(c)) ? m : MDX_BS + c);
 }
 // castext output (already evaluated by Maxima) -> HTML with slots for graphics and inputs
 function toHTML(text, format, blocks) {
@@ -3736,7 +3760,7 @@ function toHTML(text, format, blocks) {
     // <em>...</em>; such an underscore is escaped for it.
     t = mdxEscapes(t);
     t = t.replace(/(\\[\\`*_{}\[\]()>#+\-.!:|])_|_(?=\\[\\`*_{}\[\]()>#+\-.!:|])/g, (m, esc) => (esc || "") + "\\_");
-    t = window.marked.parse(t);
+    t = window.marked.parse(t).replaceAll(MDX_BS, "\\");
     t = t.replace(/&#92;/g, "\\").replace(/&#40;/g, "(").replace(/&#91;/g, "[").replace(/&#123;/g, "{")
          .replace(/&#41;/g, ")").replace(/&#93;/g, "]").replace(/&#125;/g, "}").replace(/&#95;/g, "_");
     t = restore(t, "PH", ph);

@@ -473,7 +473,10 @@ allows them or they are allowed words or have at most two characters. Messages a
 STACK's ("Forbidden variable or constant: F.", "Forbidden function: solve.");
 the PRTs that need that input do not run. STACK's placeholders such as
 `[[BASIC-ALGEBRA]]` in the word lists are not resolved (review hint
-`inputs.word-lists`). Answer test feedback
+`inputs.word-lists`). A units input accepts, as in STACK (`stack_validate_units()`),
+only number * units: a sum of quantities (`12*kg+300*g`, also from a test input
+`m_A*kg+3`), units alone, a missing or an extra unit make it invalid, with
+STACK's note (`ATUnits_SA_bad_units`, ...); its PRTs do not run. Answer test feedback
 appears as STACK's message keys (e.g. `ATAlgEquiv_SA_not_logic`), not
 translated.
 

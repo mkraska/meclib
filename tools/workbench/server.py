@@ -325,6 +325,11 @@ def stack_test_question(q, seed, testcases, src, cfg, strip_lang=False):
     whose language warning makes the API refuse the tests (Moodle's bulk test only reports it)."""
     if strip_lang:
         q = re.sub(r"\[\[\s*/?\s*lang\b[^\]]*\]\]", "", q)
+        # Moodle's multilang spans (<span class="multilang" lang="de">) name a language too: STACK's
+        # check (stack_multilang::languages_used) finds it there; without lang attribute it is a plain
+        # span (in the XML its < is &lt; or inside CDATA, both are covered)
+        q = re.sub(r"(?:<|&lt;)span\b.*?(?:>|&gt;)", lambda m: re.sub(r'\s+lang=(?:"|&quot;)[A-Za-z0-9_-]+(?:"|&quot;)', "",
+                   m.group(0)) if "multilang" in m.group(0) else m.group(0), q, flags=re.S)
     q = re.sub(r"[ \t]*<deployedseed>\s*\d+\s*</deployedseed>\r?\n?", "", q)
     q = q.replace("</question>", "<deployedseed>%d</deployedseed>\n</question>" % seed)
     if testcases is not None:
@@ -1272,9 +1277,12 @@ class Handler(SimpleHTTPRequestHandler):
                                              "lang": req.get("lang") or "de"})
             res = {"testcase": run.get("testcase"), "seconds": secs}
             if "prtresults" in r:
+                # no PRT evaluated (all its inputs invalid): PHP's empty array comes as [] - the request
+                # used to end without an answer there
+                prs = r["prtresults"] if isinstance(r["prtresults"], dict) else {}
                 res["prts"] = {name: {"score": p.get("score"), "penalty": p.get("penalty"),
                                       "notes": p.get("answernotes") or [], "errors": p.get("errors") or []}
-                               for name, p in r["prtresults"].items()}
+                               for name, p in prs.items()}
                 res["summary"] = r.get("responsesummary", "")
             else:
                 res["error"] = r.get("message") or r.get("error") or json.dumps(r)[:500]

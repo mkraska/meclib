@@ -20,6 +20,7 @@ The review of the [[Meclib Workbench]] (Questions page, **Review** at the top of
 | [`lang.declaration`](#langdeclaration) | recommended | yes | Language declaration for meclib feedback |
 | [`text.math-delimiters`](#textmath-delimiters) | recommended | yes | Math delimiters |
 | [`text.raw-in-math`](#textraw-in-math) | required | yes | `{#...#}` in a formula |
+| [`text.unit-twice`](#textunit-twice) | hint | no | Unit shown twice |
 | [`text.html-comment`](#texthtml-comment) | recommended | yes | Castext inside an HTML comment |
 | [`text.html-attributes`](#texthtml-attributes) | recommended | yes | HTML tag without space between attributes |
 | [`text.math-space`](#textmath-space) | recommended | yes | No space between text and math |
@@ -78,6 +79,8 @@ The review of the [[Meclib Workbench]] (Questions page, **Review** at the top of
 | [`tests.missing-var`](#testsmissing-var) | required | no | Test input refers to a missing variable |
 | [`tests.none`](#testsnone) | recommended | yes | No question tests |
 | [`tests.empty`](#testsempty) | ? | yes | … |
+| **Other** | | | |
+| [`units.double`](#unitsdouble) | required | yes | Unit twice in … |
 
 ## Security
 
@@ -136,6 +139,15 @@ Level: **required** · automatic fix: **yes** · function `r_raw_in_math()`
 
 Message:
 > …: …× `{#...#}` inside `\(` `\)` or `\[` `\]` → `{@...@}`. Unevaluated (question bank, import), MathJax fails on "#" and Moodle does not save the question; `{@...@}` gives the LaTeX of the value and adds no delimiters inside a formula.
+
+### `text.unit-twice`
+
+Level: **hint** · automatic fix: **no** · function `r_unit_twice_text()`
+
+`{@X@}` followed by a unit written in TeX (\,\mathrm{N}, \, m{Nm}) where the question variable X has a unit already: the unit is shown twice ("3,6 N mm Nm"). Either the unit in the text or the one in the variable is to go - no automatic fix.
+
+Message:
+> …: … followed by a unit in TeX, but … has a unit already (…): the unit appears twice. Remove the unit from the text or from the variable.
 
 ### `text.html-comment`
 
@@ -704,3 +716,14 @@ Message:
 Level: **?** · automatic fix: **yes** · function `r_tests_empty()`
 
 A question test without inputs (none, or all empty): with no expected results either it tests nothing (recommended); with expected results it checks the empty answer (hint) - which makes sense only when an input is bound to a graphic, whose initial state already gives feedback (then no finding). The fix replaces the test (same number) by a test "TAns" with the model answers; the Questions page then runs it and writes its result as the expected one, as after the fix of tests.none. A further empty test, or one in a question that has a test with the model answers already, is deleted by the fix instead.
+
+## Other
+
+### `units.double`
+
+Level: **required** · automatic fix: **yes** · function `r_units_double()`
+
+stackunits(X, U) with a question variable X that has a unit already (stackunits(M0, N*m) with M0: stackunits(3.6, N*mm) or 3.6*N*mm): the unit is there twice and the value is no quantity STACK can compare. Checked: question test inputs, model answers of inputs, TAns of PRT nodes. The fix writes X alone; a question test changed so has to be run and approved again.
+
+Message:
+> …: … - … has a unit already (…), stackunits() adds a second one. The fix writes … alone….

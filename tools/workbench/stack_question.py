@@ -12,8 +12,8 @@ What is reproduced from STACK 4.13 (moodle-qtype_stack):
   ct2_latex(); [[lang]] blocks are resolved per language like STACK's pick_lang();
 - {#stackfltsep#} gives the question's decimal separator.
 
-Not reproduced: STACK's input validation (insert stars, syntax hints, units
-syntax) - except the names STACK rejects in answers (student_word_errors: allowed and forbidden words, question variables, STACK's security list, the two-character rule) and castext blocks other than the ones listed above (they are left as text).
+Not reproduced: STACK's input validation (insert stars, syntax hints) - except the units input's
+check of number * units (UNITS_CHECK), and except the names STACK rejects in answers (student_word_errors: allowed and forbidden words, question variables, STACK's security list, the two-character rule) and castext blocks other than the ones listed above (they are left as text).
 """
 
 import hashlib
@@ -1455,6 +1455,40 @@ def run_tests(session, data, seed, resolver, previous_names=(), testcases=None, 
     return res, kill
 
 
+# STACK's validation of a units input (stackunits.mac, stack_validate_units()): the answer must be
+# number * units; a sum of quantities (12*kg+300*g), units alone, a missing or an extra unit make it
+# invalid - the PRT does not run. Same checks with STACK's functions; "" if valid, else the note.
+UNITS_CHECK = """meclib_units_check(%_e, %_t) := block([simp:false, %_sa, %_sb],
+  if %_e = EMPTYANSWER then return(""),
+  %_sa: stackunits_make(%_e), %_sb: stackunits_make(%_t),
+  if is_simp(stack_units_nums(%_sa) = NULLNUM) then return("ATUnits_SA_only_units"),
+  if not(emptyp(listofvars(stack_units_nums(%_sa)))) then return("ATUnits_SA_bad_units"),
+  if is_simp(stack_units_units(%_sa) = NULLUNITS) and not(is_simp(stack_units_units(%_sb) = NULLUNITS))
+    then return("ATUnits_SA_no_units"),
+  if not(is_simp(stack_units_units(%_sa) = NULLUNITS)) and is_simp(stack_units_units(%_sb) = NULLUNITS)
+    then return("ATUnits_SA_excess_units"),
+  "")$"""
+UNITS_NOTES = {
+    "ATUnits_SA_only_units": "only units, no number",
+    "ATUnits_SA_bad_units": "the units must be attached to a number by multiplication (e.g. 3.2*m/s); STACK accepts "
+                            "no sum of quantities (12*kg+300*g) and no other names in the number",
+    "ATUnits_SA_no_units": "no units, but the model answer has units",
+    "ATUnits_SA_excess_units": "units, but the model answer has none",
+}
+
+
+def _accept_code(inp, n):
+    """Maxima code after the answer n is read: valid (with its TeX) - for a units input only if
+    STACK's units validation accepts it, else invalid with the note in ans:<n>:msg."""
+    state, tex, msg = (mstring("ans:%s:%s" % (n, k)) for k in ("state", "tex", "msg"))
+    ok = 'meclib_out(%s, "valid"), meclib_out(%s, fb_tmpl_tostring(%s))' % (state, tex, n)
+    if inp.get("type") != "units":
+        return ok
+    tans = (inp.get("tans") or "").strip() or "0"
+    return ('block([%%_u: errcatch(meclib_units_check(%s, %s))], if %%_u # [] and %%_u[1] # "" then '
+            '(meclib_out(%s, "invalid"), meclib_out(%s, %%_u[1])) else (%s))' % (n, tans, state, msg, ok))
+
+
 def answer_code(data, answers, langs, resolver, checked, qv_names=(), texprs=None):
     """Code for the student's answers (as STACK: simp:false, then name: value) and the PRTs
     whose inputs are all answered. Fills checked with what is evaluated. texprs: inputs of the
@@ -1463,6 +1497,8 @@ def answer_code(data, answers, langs, resolver, checked, qv_names=(), texprs=Non
     names = [i["name"] for i in data["inputs"]]
     raw_by_input = {n: answers.get(n, "") for n in names}
     code = ['print("@@ANSWERS@@")$', "simp: false$"]
+    if any(i.get("type") == "units" for i in data["inputs"]):
+        code.append(UNITS_CHECK)
     inputs = {}
     for inp in data["inputs"]:
         n = inp["name"]
@@ -1470,10 +1506,8 @@ def answer_code(data, answers, langs, resolver, checked, qv_names=(), texprs=Non
         if texprs and n in texprs:
             inputs[n] = {"state": "?", "test": True}
             code.append('block([%%_p: []], if stringp(%%_tv_%s) then %%_p: errcatch(parse_string(%%_tv_%s)),'
-                        ' if %%_p = [] then meclib_out(%s, "invalid") else ('
-                        '%s: %%_p[1], meclib_out(%s, "valid"), meclib_out(%s, fb_tmpl_tostring(%s))))$'
-                        % (n, n, mstring("ans:%s:state" % n), n, mstring("ans:%s:state" % n),
-                           mstring("ans:%s:tex" % n), n))
+                        ' if %%_p = [] then meclib_out(%s, "invalid") else (%s: %%_p[1], %s))$'
+                        % (n, n, mstring("ans:%s:state" % n), n, _accept_code(inp, n)))
             continue
         if inp.get("type") == "matrix":
             mstate, value = matrix_answer(inp, raw, data["decimals"])
@@ -1506,9 +1540,7 @@ def answer_code(data, answers, langs, resolver, checked, qv_names=(), texprs=Non
                 continue
         inputs[n] = {"state": "?", "value": value}
         code.append('block([%%_p: errcatch(parse_string(%s))], if %%_p = [] then meclib_out(%s, "invalid") else ('
-                    '%s: %%_p[1], meclib_out(%s, "valid"), meclib_out(%s, fb_tmpl_tostring(%s))))$'
-                    % (mstring(value), mstring("ans:%s:state" % n), n, mstring("ans:%s:state" % n),
-                       mstring("ans:%s:tex" % n), n))
+                    '%s: %%_p[1], %s))$' % (mstring(value), mstring("ans:%s:state" % n), n, _accept_code(inp, n)))
     checked["inputs"] = inputs
     checked["prts"] = {}
     code.append(tick("answers"))
@@ -1595,10 +1627,15 @@ def check_results(checked, results, stdout, data):
         out["inputs"][n] = {"state": state, "tex": first("ans:%s:tex" % n), "value": info.get("value")}
         if info.get("test"):      # test mode: the value of the expression
             out["inputs"][n].update(test=True, value=first("tv:" + n))
-            if state == "invalid":
+            if state == "invalid" and not first("ans:%s:msg" % n):
                 out["inputs"][n]["msg"] = "The expression cannot be evaluated with the question variables."
         if info.get("msg"):
             out["inputs"][n].update(msg=info["msg"], hint=info.get("hint"))
+        note = first("ans:%s:msg" % n)
+        if note:                  # STACK's units validation (UNITS_CHECK)
+            out["inputs"][n].update(msg="%s: %s" % (note, UNITS_NOTES.get(note, "invalid")),
+                                    hint="the units input of STACK accepts only number * units (stack_validate_units); "
+                                         "the PRT does not run")
         if info.get("empty"):
             out["inputs"][n]["empty"] = True     # blank, valid by allowempty
     errors = {}

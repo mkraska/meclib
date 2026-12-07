@@ -70,6 +70,23 @@ class TestLangWarning(unittest.TestCase):
         self.assertIn("Hallo", x)
         self.assertIn("Hello", x)
 
+    def test_strip_multilang_spans(self):
+        """TM1 12 04 (2026-12-07): <span class="multilang" lang="de"> named the language as well, the
+        warning stayed. The lang attribute goes (CDATA and entity-encoded); other spans stay."""
+        q = Q.replace("<name><text>q</text></name>",
+                      '<name><text>q</text></name><questiontext><text><![CDATA[[[lang code="de"]] [[/lang]]'
+                      '<span class="multilang" lang="de"><p>Text</p></span><span lang="en" class="multilang">E</span>'
+                      '<span lang="fr">keep</span>]]></text></questiontext>'
+                      '<generalfeedback><text>&lt;span class=&quot;multilang&quot; lang=&quot;de&quot;&gt;G&lt;/span&gt;</text></generalfeedback>')
+        x = server.stack_test_question(q, 1, None, "local", CFG, strip_lang=True)
+        self.assertIn('<span class="multilang"><p>Text</p></span>', x)
+        self.assertIn('<span class="multilang">E</span>', x)
+        self.assertIn('<span lang="fr">keep</span>', x)
+        self.assertIn("&lt;span class=&quot;multilang&quot;&gt;G", x)
+        self.assertNotIn('lang="de"', x.replace('code="de"', ""))
+        y = server.stack_test_question(q, 1, None, "local", CFG)
+        self.assertIn('<span class="multilang" lang="de">', y)      # only in the second try
+
     def test_plain_message(self):
         m = '<i class="icon fa" title="x"></i>Ihre Frage enth\u00e4lt <b>Probleme</b>.'
         self.assertEqual(server.plain_text(m), "Ihre Frage enth\u00e4lt Probleme.")

@@ -73,3 +73,25 @@ class StackCheck(unittest.TestCase):
     def test_error_of_stack(self):
         stackapi.call = lambda route, body, timeout=900: (0.1, {"message": "<b>Bad</b> question"})
         self.assertEqual(self.check()["error"], "STACK: Bad question")
+
+
+class StackGrade(unittest.TestCase):
+    """POST /api/q/stackgrade (answers of question tests graded by STACK). With all inputs of every PRT
+    invalid, no PRT is evaluated and the API sends "prtresults": [] (PHP's empty array) - the request
+    used to end without an answer (TM1 12 04, 2026-12-07)."""
+
+    def test_no_prt_evaluated(self):
+        d = Path(tempfile.mkdtemp())
+        f = d / "q.xml"
+        f.write_text(Q, encoding="utf-8")
+
+        def call(route, body, timeout=900):
+            return 1.0, {"isgradable": False, "prtresults": [], "responsesummary": "S_a: 12*kg+300*g [invalid]"}
+        with mock.patch.object(stackapi, "call", call), \
+                mock.patch.object(stackapi, "up", lambda *a, **k: {"settings": {"release": "4.13.1"}}), \
+                mock.patch.object(server, "allowed_path", lambda cfg, p, must_exist=True: Path(p)):
+            r = server.Handler.stack_grade(None, {"branches": {"main": "main"}},
+                                           {"path": str(f), "index": 0, "seed": 1, "src": "main",
+                                            "runs": [{"testcase": 1, "answers": {"S_a": "12*kg+300*g"}}]})
+        self.assertEqual(r["runs"][0]["prts"], {})
+        self.assertIn("[invalid]", r["runs"][0]["summary"])

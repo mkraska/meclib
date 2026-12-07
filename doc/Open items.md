@@ -163,6 +163,24 @@ See "Planned" in `tools/workbench/README.md`: folder tree, review of a whole fol
   JS token starts right at a `[[` that is no block (here `board.create('circle', [[0,0], XY(b.p2)], ...)`), the token is
   backed up to its own start and the stream does not advance. Fix: when `end === stream.pos`, consume one character
   (or treat only `[[/jsxgraph]]` and `[[include ...]]` as stops). Test case: a jsxgraph block with `[[0,0]` in the JS.
+- Survey hang (Martin, 2026-12-07): the survey of the open question did not finish after more than 3 min; the whole
+  server stopped answering (even static pages and `/api/q/progress`), and the stop button in the survey stayed greyed
+  out. After a restart the same survey finished in a few seconds, so the question was not the cause - probably a hung
+  Maxima session (see the earlier items on dead Maxima sessions / Maxima 5.48.1). To do: make the survey cancellable,
+  a timeout per variant that kills and restarts Maxima, and keep the server responsive while a survey runs.
+- Markdown and backslashes (Martin, 2026-12-03; seen in TM1 12 01 Bandbremse, text was HTML `<p>` blocks with single
+  backslashes but format markdown; `\(r={@r@}\,\mathrm{mm}\)` showed line breaks and stray commas in the preview).
+  Martin prefers markdown (easier to edit). Three items:
+  1. Preview: render markdown like Moodle. Moodle uses Michelf Markdown Extra, where only `\ ` * _ { } [ ] ( ) # + - . !`
+     (and `:` `|`) are escapable; the workbench uses `marked` (CommonMark), where every ASCII punctuation is escapable,
+     e.g. `\,` becomes `,` outside HTML blocks (tested 2026-12-03). So the preview can differ from Moodle. Verify the
+     Moodle side once (which markdown library STACK/Moodle actually calls) before changing the renderer.
+  2. Rule (extend `text.math-delimiters`): in markdown texts flag only backslashes that need protection by the list above:
+     the delimiters `\(` `\)` (written `\\\(`), and inside math `\{` `\}` `\[` `\!` `\\` etc. Leave `\alpha`, `\mathrm`,
+     `\,`, `\;` alone (Martin: triple backslashes are only needed at the delimiters). Also flag HTML `<p>` blocks in
+     markdown texts. Fix: convert `<p>` blocks to markdown paragraphs and protect exactly those backslashes.
+  3. Hint: `{@x@}\,\mathrm{...}` written by hand is a candidate for `disp_units()` (see Feedback functions); needs `x`
+     defined with units, so no automatic fix.
 - Monospace font in student input fields (Martin, 2026-11-26), to tell l, I and 1 apart. Decision: per question, not in the
   Moodle theme (a theme setting would have to be repeated after every Moodle update). Backticks around `[[input:...]]`
   in Markdown are not the way (format-dependent, was tried in TM3 10 03i and removed again). Plan: a Workbench rule with
@@ -176,6 +194,18 @@ See "Planned" in `tools/workbench/README.md`: folder tree, review of a whole fol
 
 ### Feedback functions (from earlier sessions, still open)
 
+- `fb_unit()` and exact / zero values (Martin, 2026-12-03; seen in TM1 12 01 Bandbremse, to be refined in the workbench chat):
+  1. Exact values: `FB: (l1+l2)/l1*P/cos(a2_rad)` stays symbolic; a test input `FB*N` then gives "Unerwartete Basiseinheit
+     m*(11200*kg*m/(23*sin(%pi/12)*s^2) - ...)", because `stack_units_nums()`/`stack_units_units()` split the expression
+     before the numbers are floated, and factors like `cos(%pi/12)` or `%e^...` end up in the unit part. Proposal: apply
+     `float()` to both arguments before splitting. `float(stackunits(0,N))` keeps the unit (`stackunits(0.0,N)`).
+     Test case: `FB: 1100/cos(%pi/12)` against `FB*N`. (In the question itself: `FB: float(...)`, `FA: float(...)`.)
+  2. Zero: Maxima simplifies `0*N` to `0` before `fb_unit()` sees it. A teacher answer `0*N` therefore has no unit, and a
+     student answer with unit ("0 N", "3 N") gets "Unerwartete Basiseinheit kg*m/s^2". Write `stackunits(0, N)` instead
+     (then: 0 N -> no message, other values -> "betragsmaessig zu gross"). Document in wiki and skill; check whether
+     `fb_unit()` can catch a unitless 0 teacher answer more gracefully. Open: does STACK simplify a test input `0*N` to `0`?
+  Note: the workbench (cloud copy, older) showed only fragments of the fb_unit strings (e.g. "50" instead of the full
+  sentence) - check whether the current workbench renders fb_lang strings fully.
 - New function `disp_units(ex, [unit])` (Martin, 2026-12-03): display of a quantity defined as a product
   (`A1: 3*cm`) as `stackunits(n, u)`, so that STACK sets `3\,\mathrm{cm}`; a plain product shows as `3 \mathrm{c}\mathrm{m}`
   without a gap (question option multiplication sign "none", checked in Moodle). Optional 2nd argument: display in

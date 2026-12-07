@@ -837,3 +837,70 @@ class MathSpace(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def units_input(name, tans):
+    return "<input><name>%s</name><type>units</type><tans>%s</tans><syntaxhint></syntaxhint></input>\n" % (name, tans)
+
+
+def units_prt(name, sans, tans, fb=""):
+    return prt_test(name, [("UnitsRelative", sans, tans, "0.005", fb, "-1")])
+
+
+def test_value(text, tc, iname, value):
+    return text.replace("</question>", "<qtest><testcase>%d</testcase><description>d</description>"
+                        "<testinput><name>%s</name><value>%s</value></testinput></qtest>\n</question>" % (tc, iname, value), 1)
+
+
+class UnitQuantities(unittest.TestCase):
+    """units.double, text.unit-twice (TM1 12 03 Lagerzapfen, 2026-12-07): M0 a product with units
+    (fine as model answer, also for fb_unit), but test input stackunits(M0, N*m) and {@M0@}\\,\\rm{Nm}
+    in the general feedback show the unit twice."""
+    QV = "stack_unit_si_declare(true);\nmu: 0.05;\nM0: float(mu*3)*N*10*mm;\nLE: stackunits(10, mm);"
+
+    def lagerzapfen(self, qv=QV, extra=""):
+        q = question(qv, units_input("S_M", "M0"),
+                     units_prt("M", "S_M", "M0", "{@fb_unit(S_M, M0, 0.005)@}") + extra,
+                     text="<p>[[input:S_M]] [[validation:S_M]] [[feedback:M]]</p>")
+        return test_value(q, 1, "S_M", "stackunits(M0, N*m)")
+
+    def test_findings_and_fixes(self):
+        q = self.lagerzapfen()
+        q = q.replace("<name><text>test</text></name>",
+                      '<name><text>test</text></name><generalfeedback format="html"><text><![CDATA[\\(M={@M0@}\\,\\rm{Nm}\\)]]></text></generalfeedback>', 1)
+        k = keys(q)
+        self.assertIn("units.double[test 1 S_M]", k)
+        self.assertIn("text.unit-twice[generalfeedback]", k)
+        fs = {f["key"]: f for f in rules.findings(block(q))}
+        self.assertFalse(fs["text.unit-twice[generalfeedback]"]["fixable"])
+        new = apply_all(q)
+        self.assertIn("M0: float(mu*3)*N*10*mm;", qvars_of(new))
+        self.assertEqual(rules.qfile.qtests(block(new))[0]["inputs"]["S_M"], "M0")
+        self.assertNotIn("units.double[test 1 S_M]", keys(new))
+
+    def test_stackunits_variable_is_fine(self):
+        q = question("stack_unit_si_declare(true);\nM0: stackunits(3.6, N*mm);", units_input("S_M", "M0"),
+                     units_prt("M", "S_M", "M0"), text="<p>[[input:S_M]] [[validation:S_M]] [[feedback:M]]</p>")
+        self.assertFalse({x for x in keys(q) if x.startswith("units.double")})
+        # ... but stackunits() around it doubles the unit, also in a node's TAns
+        q2 = q.replace("<tans>M0</tans><testoptions>", "<tans>stackunits(M0, N*mm)</tans><testoptions>")
+        self.assertIn("units.double[M node 1]", keys(q2))
+
+    def test_ratio_removes_units(self):
+        q = question("stack_unit_si_declare(true);\nA0: 3*mm;\nAraw: stack_unit_si_to_si_base(A0/mm);",
+                     units_input("S_A", "A0"), units_prt("A", "S_A", "A0"),
+                     text="<p>\\(A={@Araw@}\\,\\mathrm{mm}\\) [[input:S_A]] [[validation:S_A]] [[feedback:A]]</p>")
+        self.assertNotIn("Araw", rules._unit_vars(rules.Q(block(q))))
+        self.assertFalse({x for x in keys(q) if x.startswith("text.unit-twice")})
+
+    def test_unit_name_as_variable_and_stripped_units(self):
+        # m is a question variable here, so m*a is no unit product; stack_units_nums() strips the unit
+        q = question("stack_unit_si_declare(true);\nm: 2;\na: 3;\nF: m*a;\nX: stackunits(5, N);\nx: stack_units_nums(X);",
+                     units_input("S_F", "F"), units_prt("F", "S_F", "F"),
+                     text="<p>[[input:S_F]] [[validation:S_F]] [[feedback:F]]</p>")
+        self.assertFalse({x for x in keys(q) if x.startswith("units.double")})
+        self.assertEqual(rules._unit_vars(rules.Q(block(q))).get("x"), None)
+
+    def test_not_in_units_mode(self):
+        q = question("M0: 3*N*mm;", algebraic_input("ans1", "M0"), prt("A", [("ans1", "stackunits(M0, N)", "", "0")]))
+        self.assertFalse({x for x in keys(q) if x.startswith(("units.double", "text.unit-twice"))})

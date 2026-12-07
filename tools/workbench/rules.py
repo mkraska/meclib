@@ -1595,6 +1595,154 @@ def r_unit_names(Q_):
               % (n, n, n, n, n, n), lambda q, n=n: fix(q, n)) for n in found]
 
 
+# Quantities with units in the question variables (units mode): a variable that has a unit already
+# (M0: 3.6*N*mm or stackunits(3.6, N*mm)) must not get a second one - in stackunits(M0, N*m) or in
+# the text after {@M0@} (TM1 12 03 Lagerzapfen).
+UNIT_CALLS = ("stackunits", "stackunits_make")
+UNIT_STRIP = ("stack_units_nums", "stack_units_units", "stack_units_split", "stack_units_vars")
+
+
+def _cut_calls(code, names):
+    """code without the calls of the functions names (name and argument list)."""
+    out, i = "", 0
+    pat = re.compile(r"\b(%s)\s*\(" % "|".join(map(re.escape, names)))
+    while True:
+        m = pat.search(code, i)
+        if not m:
+            return out + code[i:]
+        depth, j = 1, m.end()
+        while j < len(code) and depth:
+            depth += {"(": 1, ")": -1}.get(code[j], 0)
+            j += 1
+        out += code[i:m.start()] + " "
+        i = j
+
+
+def _unit_vars(Q_):
+    """Question variables that carry a unit: {name: (kind, statement)}; kind "stackunits" (the value
+    is a stackunits() or stackunits_make() call), "product" (unit names in the value outside such a
+    call, or a product variable in it), "derived" (computed from a stackunits variable)."""
+    if not (sq.uses_units(Q_.data) or "stack_unit_si_declare" in Q_.qvars):
+        return {}
+    stmts = sq.split_statements(Q_.qvars)
+    defined = set()
+    for stmt, _l, _i in stmts:
+        clean = sq.strip_comments(stmt)
+        m = sq.ASSIGN.match(clean) or sq.LISTASSIGN.match(clean)
+        if m:
+            defined |= {n.strip() for n in m.group(1).split(",") if n.strip()}
+    out = {}
+    for stmt, _l, _i in stmts:
+        clean = sq.strip_comments(stmt)
+        m = sq.ASSIGN.match(clean)
+        if not m:
+            continue
+        name, rhs = m.group(1), re.sub(r'"(?:\\.|[^"\\])*"', '""', clean[m.end():]).strip()
+        whole = re.match(r"(%s)\s*\(" % "|".join(UNIT_CALLS), rhs)
+        if whole and _cut_calls(rhs, UNIT_CALLS).strip() == "":
+            out[name] = ("stackunits", stmt)
+            continue
+        rest = _cut_calls(_cut_calls(rhs, UNIT_STRIP), UNIT_CALLS)
+        idents = [(x.group(0), rest[x.end():x.end() + 1]) for x in sq.IDENT.finditer(rest)]
+        names = {n for n, nxt in idents if nxt != "("}
+        units = [x for x in sq.IDENT.finditer(rest) if x.group(0) in sq.STACK_UNITS and x.group(0) not in defined
+                 and rest[x.end():x.end() + 1] != "("]
+        if units and all(re.search(r"/\s*\(?\s*$", rest[:x.start()]) for x in units):
+            continue                    # a ratio that removes units (A0/mm): no unit left, as far as seen here
+        if units or any(out.get(n, ("",))[0] == "product" for n in names):
+            out[name] = ("product", stmt)
+        elif any(n in out for n in names) or (whole is None and re.search(r"\b(%s)\s*\(" % "|".join(UNIT_CALLS), rhs)):
+            out[name] = ("derived", stmt)
+    return out
+
+
+def _uses(code, name):
+    return bool(re.search(r"(?<![A-Za-z0-9_%])" + re.escape(name) + r"(?![A-Za-z0-9_%])", code or ""))
+
+
+def _double_units(code, uv):
+    """[(call text, variable)] for stackunits(X, U) in code with a variable X that carries a unit."""
+    found = []
+    for m in re.finditer(r"\bstackunits\s*\(", code or ""):
+        args = split_args(code[m.end():])
+        if len(args) == 2 and args[0] in uv:
+            depth, j = 1, m.end()
+            while j < len(code) and depth:
+                depth += {"(": 1, ")": -1}.get(code[j], 0)
+                j += 1
+            found.append((code[m.start():j], args[0]))
+    return found
+
+
+def r_units_double(Q_):
+    """stackunits(X, U) with a question variable X that has a unit already (stackunits(M0, N*m) with
+    M0: stackunits(3.6, N*mm) or 3.6*N*mm): the unit is there twice and the value is no quantity
+    STACK can compare. Checked: question test inputs, model answers of inputs, TAns of PRT nodes.
+    The fix writes X alone; a question test changed so has to be run and approved again."""
+    uv = _unit_vars(Q_)
+    if not uv:
+        return []
+    out = []
+
+    def finding(target, where, calls, fix):
+        out.append(F("units.double", target, "required", "Unit twice in %s" % where,
+                     "%s: %s - %s has a unit already (%s), stackunits() adds a second one. The fix writes %s alone%s."
+                     % (where, ", ".join(c for c, _v in calls), calls[0][1], sq.strip_comments(uv[calls[0][1]][1]).strip(),
+                        " / ".join(dict.fromkeys(v for _c, v in calls)),
+                        "; run the test again and approve it" if where.startswith("test") else ""), fix))
+
+    def repl(code, calls):
+        for c, v in calls:
+            code = code.replace(c, v)
+        return code
+    for qt in qfile.qtests(Q_.block):
+        for name, value in qt["inputs"].items():
+            calls = _double_units(value, uv)
+            if calls:
+                def fix(q, tc=qt["testcase"], name=name, calls=calls):
+                    m = re.search(r"<qtest>(?:(?!</qtest>).)*?<testcase>\s*%s\s*</testcase>.*?</qtest>" % re.escape(str(tc)), q, re.S)
+                    t = m.group(0)
+                    ti = re.search(r"<testinput>\s*<name>%s</name>\s*<value>(.*?)</value>" % re.escape(name), t, re.S)
+                    new_t = t[:ti.start(1)] + qfile.encode_plain(repl(qfile._decode(ti.group(1)), calls)) + t[ti.end(1):]
+                    return q[:m.start()] + new_t + q[m.end():]
+                finding("test %s %s" % (qt["testcase"], name), "test %s, input %s" % (qt["testcase"], name), calls, fix)
+    for i in Q_.inputs:
+        calls = _double_units(i.get("tans"), uv)
+        if calls:
+            finding("input %s" % i["name"], "model answer of input %s" % i["name"], calls,
+                    lambda q, n=i["name"], v=i.get("tans"), c=calls: _set_in(q, "input", n, "tans", repl(v, c)))
+    for p in Q_.prts:
+        for k, n in enumerate(p["nodes"]):
+            calls = _double_units(n.get("tans"), uv)
+            if calls:
+                finding("%s node %d" % (p["name"], k + 1), "TAns of PRT %s node %d" % (p["name"], k + 1), calls,
+                        lambda q, pn=p["name"], k=k, v=n.get("tans"), c=calls: _set_node(q, pn, k, "tans", repl(v, c)))
+    return out
+
+
+def r_unit_twice_text(Q_):
+    """{@X@} followed by a unit written in TeX (\,\mathrm{N}, \,\rm{Nm}) where the question variable
+    X has a unit already: the unit is shown twice ("3,6 N mm Nm"). Either the unit in the text or
+    the one in the variable is to go - no automatic fix."""
+    uv = _unit_vars(Q_)
+    if not uv:
+        return []
+    pat = re.compile(r"\{@\s*([A-Za-z_%][A-Za-z0-9_%]*)\s*@\}\s*(?:\\+[,;: ]|~|\s)*\\+(?:mathrm|rm|text|mbox)\b")
+    texts = [(k, Q_.data.get(k) or "") for k in ("questiontext", "generalfeedback", "specificfeedback")]
+    for p in Q_.prts:
+        for k, n in enumerate(p["nodes"]):
+            texts.append(("PRT %s node %d" % (p["name"], k + 1), _feedback(n)))
+    out = []
+    for where, text in texts:
+        names = list(dict.fromkeys(m.group(1) for m in pat.finditer(text) if m.group(1) in uv))
+        if names:
+            out.append(F("text.unit-twice", where, "hint", "Unit shown twice",
+                         "%s: %s followed by a unit in TeX, but %s has a unit already (%s): the unit appears twice. "
+                         "Remove the unit from the text or from the variable."
+                         % (where, ", ".join("{@%s@}" % n for n in names), names[0], sq.strip_comments(uv[names[0]][1]).strip())))
+    return out
+
+
 # Matrix inputs (wiki "Matrix input", "Matrix Feedback"): a table row label | input | validation
 # with the feedback below, and element-wise feedback with fb_unit_matrix() / fb_vars_matrix().
 MATRIX_NUMERIC_TESTS = ("NumRelative", "NumAbsolute", "UnitsRelative", "UnitsStrictRelative", "UnitsAbsolute",
@@ -2344,7 +2492,7 @@ def r_allowwords(Q_):
 
 
 RULES = [r_security, r_style_typo, r_locked, r_float_margin, r_lang, r_lang_includes, r_scenes, r_graphic_inputs, r_input_settings, r_prts,
-         r_grade, r_feedback_inputs, r_literal_index, r_tans_copy, r_math_delimiters, r_raw_in_math, r_multsgn, r_fb_floats, r_fb_dims, r_variants, r_unit_names, r_matrix_inputs, r_unused_files, r_semicolons,
+         r_grade, r_feedback_inputs, r_literal_index, r_tans_copy, r_math_delimiters, r_raw_in_math, r_multsgn, r_fb_floats, r_fb_dims, r_variants, r_unit_names, r_units_double, r_unit_twice_text, r_matrix_inputs, r_unused_files, r_semicolons,
          r_include_branch, r_include_dist, r_includes, r_legacy_functions, r_qtest_length, r_input_prt, r_tests_none, r_tests_empty,
          r_html_comment, r_html_attributes, r_math_space, r_prt_unreachable, r_jsxgraph_blocks, r_castext_in_maxima, r_qv_unused, r_fb_floats_tol, r_allowwords, r_input_word_lists]
 
