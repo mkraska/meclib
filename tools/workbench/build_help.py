@@ -33,7 +33,7 @@ WIKI_URL = "https://github.com/mkraska/meclib/wiki/"
 STACK_DOCS_URL = "https://docs.stack-assessment.org/en/"
 STACK_REPO = "https://github.com/maths/moodle-qtype_stack.git"
 # STACK plugin version (folder name under config/stack) -> release tag
-STACK_TAGS = {"2026080600": "v4.13.1"}
+STACK_TAGS = {"2026080600": "v4.13.1", "2026111800": "v4.15.0"}
 TEXT_MAX = 420
 
 

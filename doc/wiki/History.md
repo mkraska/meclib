@@ -1,6 +1,7 @@
 ### Dev Branch
 
 2026 12 14
+- [[Meclib Workbench]]: `ordergreat`/`orderless` in the question variables work as in STACK - run before all other question variables, and each evaluation starts with `unorder()`; before, the second evaluation of such a question failed with "ordergreat: reordering is not allowed." and the order was lost (TM3 13 T03 Matrixform)
 - [[Meclib Workbench]]: the input dialog's "vector / matrix of expressions" uses `[txt, isOK]: fb_floats_matrix(S_X, X, 0)` (decimal numbers allowed); review rule `matrix.fb-floats` converts `txt: fb_vars_matrix(S, T, [])` to it, `matrix.feedback` converts old per-component feedback to it (`fb_vars_matrix()` stays where a list of variables is checked)
 - [[fb_floats_matrix()]]: new, element-wise [[fb_floats()]] for vector and matrix answers, `[txt, isOK]` like [[fb_unit_matrix()]] (TM1 13 04a). [[fb_floats()]]: no more "Sorry, I have no more specific hints" (no text instead); a variable where the model answer is 0 is reported as unexpected; an answer 0 gets no unit message
 

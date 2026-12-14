@@ -163,6 +163,18 @@ See "Planned" in `tools/workbench/README.md`: folder tree, review of a whole fol
   JS token starts right at a `[[` that is no block (here `board.create('circle', [[0,0], XY(b.p2)], ...)`), the token is
   backed up to its own start and the stream does not advance. Fix: when `end === stream.pos`, consume one character
   (or treat only `[[/jsxgraph]]` and `[[include ...]]` as stops). Test case: a jsxgraph block with `[[0,0]` in the JS.
+- DONE 2026-12-14 (stack_question.order_code(), tests/test_ordergreat.py). `ordergreat`/`orderless` in question variables (2026-12-14; TM3 13 T03 Matrixform, `ordergreat(M_11, M_12, M_21,
+  M_22, C_1, C_2)`): the workbench reports "ordergreat: reordering is not allowed." (statement error, line given as 5
+  for line 4) and then displays the equations in Maxima's default order (`-10 C_2 k - 2 C_1 k + C_1 = 0`). Maxima allows
+  only one ordergreat per session without `unorder()`; the workbench reuses its session. STACK itself accepts it: the
+  security map marks ordergreat/orderless as `blockexternal`, and keyval.class.php moves such statements out of the
+  main block ("We must have ordergreat/orderless outside the main block"). Fix: emulate this - run `unorder()` before
+  each evaluation and the blockexternal statements first, once per variant. Check the line number too.
+- Validation does not enforce the input options (2026-12-14): `forbidfloat=1` is ignored - in TM1 13 04b the Check
+  accepted `4.899` for `S_L` as valid, STACK rejects it. Forbidden/allowed words are checked since 2026-11-18 (above);
+  still, on 2026-12-03 a test input with `log` (forbidden) passed in the workbench test run of TM3 11 T03 - check whether
+  test inputs go through the same validation. Then the remaining input options (forbidfloat, requirelowestterms,
+  checkanswertype, ...), so that the workbench marks an answer invalid exactly when STACK does.
 - Survey hang (Martin, 2026-12-07): the survey of the open question did not finish after more than 3 min; the whole
   server stopped answering (even static pages and `/api/q/progress`), and the stop button in the survey stayed greyed
   out. After a restart the same survey finished in a few seconds, so the question was not the cause - probably a hung
@@ -195,7 +207,7 @@ See "Planned" in `tools/workbench/README.md`: folder tree, review of a whole fol
 ### Feedback functions (from earlier sessions, still open)
 
 - DONE 2026-12-14 (fb_value.mac, wiki fb_floats_matrix(), tests in test_fb_matrix.mac; fb_floats: no general hint any
-  more, model answer 0 -> unexpected variables, answer 0 -> no unit message). Still to do: switch 13 04a (question chat).
+  more, model answer 0 -> unexpected variables, answer 0 -> no unit message). 13 04a stays as it is (Martin, 2026-12-14: questions already uploaded).
   New function `fb_floats_matrix(S, T, tol, [labels])` -> `[txt, ok]` (Martin, 2026-12-14; trigger: TM1 13 04a Koordinaten
   ablesen). Component-wise `fb_floats()` with the "x-Komponente: ..." prefix like `fb_unit_matrix()`/`fb_vars_matrix()`
   (reuse `fb_matrix_shape()`, `fb_matrix_label()`), so that vector answers get term marking, missing-term hints, blurred
@@ -212,6 +224,11 @@ See "Planned" in `tools/workbench/README.md`: folder tree, review of a whole fol
   long-winded. Proposal: if the answer is exactly the negative of the model answer (all summands paired, every number
   with the opposite sign within tol), one message "Check the sign." without the evaluated form and the marking. Also
   `-a` for `a` shows "Evaluated, your answer is -<u>1</u>·a", which can then go as well.
+- `fb_floats()`: reciprocal of the whole answer (Martin, 2026-12-14; seen in TM3 13 02 Beam with 2 masses, PRT q,
+  test 2): `1/q` for `q = 1/(7*alpha^2*m^2)` gives no text at all, so the student only sees the generic "Falsche
+  Antwort". Proposal, analogous to the whole-answer sign check above: if S*T simplifies to 1 (or S/T is free of
+  variables and S*T = 1 within tol), one message "Pruefen Sie, ob Sie den Kehrwert gebildet haben." Possibly the same
+  for a single factor on the wrong side of the fraction bar. Test cases: S=1/q vs q; S=-p vs p (sign); S=q*alpha.
 - `fb_unit()` and exact / zero values (Martin, 2026-12-03; seen in TM1 12 01 Bandbremse, to be refined in the workbench chat):
   1. Exact values: `FB: (l1+l2)/l1*P/cos(a2_rad)` stays symbolic; a test input `FB*N` then gives "Unerwartete Basiseinheit
      m*(11200*kg*m/(23*sin(%pi/12)*s^2) - ...)", because `stack_units_nums()`/`stack_units_units()` split the expression

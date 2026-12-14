@@ -11,6 +11,8 @@ What is reproduced from STACK 4.13 (moodle-qtype_stack):
   rendered with the renderer from Maxima/tests/harness.mac, {@...@} through STACK's own
   ct2_latex(); [[lang]] blocks are resolved per language like STACK's pick_lang();
 - {#stackfltsep#} gives the question's decimal separator.
+- ordergreat/orderless/stack_reset_vars in the question variables run first, after unorder()
+  (STACK's "blockexternal" statements, see order_code()).
 
 Not reproduced: STACK's input validation (insert stars, syntax hints) - except the units input's
 check of number * units (UNITS_CHECK), and except the names STACK rejects in answers (student_word_errors: allowed and forbidden words, question variables, STACK's security list, the two-character rule) and castext blocks other than the ones listed above (they are left as text).
@@ -1032,6 +1034,32 @@ def cas_expr(expr):
     return "eval_string(%s)" % mstring(expr)
 
 
+def blockexternal(clean):
+    """True for a statement that STACK moves out of the main block, before all other question
+    variables: a call of ordergreat, orderless or stack_reset_vars ("blockexternal" in STACK's
+    security map; stack/cas/keyval.class.php, compile()). The order of variables holds for the
+    whole question then, and Maxima allows only one ordergreat per session without unorder()."""
+    m = re.match(r"^\s*([A-Za-z_%][A-Za-z0-9_%]*)\s*\(", clean)
+    return bool(m) and bool((security_map().get(m.group(1)) or {}).get("blockexternal"))
+
+
+def order_code(statements, markers=True):
+    """Maxima code at the start of a question's evaluation: unorder() (an ordergreat of an earlier
+    evaluation in the same session - this question's or another's - would make the next one fail
+    with "reordering is not allowed") and the blockexternal statements, as STACK runs them before
+    the question variables. markers: errors as in evaluate() (@@QV k@@), else as in variant()
+    (meclib_out "err"). Returns (code lines, indices of those statements)."""
+    code, done = ["unorder()$"], set()
+    for k, (stmt, line, _ins) in enumerate(statements):
+        clean = strip_comments(stmt)
+        if blockexternal(clean) and not forbidden_identifiers(clean):
+            done.add(k)
+            run = "%%_r: errcatch(eval_string(%s))$" % mstring(clean + "$")
+            code += (['print("@@QV %d@@")$' % k, run, 'if %%_r = [] then print("@@QVERR %d@@")$' % k] if markers else
+                     [run, 'if %%_r = [] then meclib_out("err", %s)$' % mstring("question variables, line %d" % line)])
+    return code, done
+
+
 def evaluate(session, data, seed, resolver, previous_names=(), answers=None, test_exprs=None):
     """Evaluates question variables, model answers and castext of a question in a Maxima
     session. Returns a dict for the preview page. test_exprs ({input: expression}, with answers):
@@ -1042,6 +1070,8 @@ def evaluate(session, data, seed, resolver, previous_names=(), answers=None, tes
     names, includes, code = [], [], []
     if previous_names:
         code.append(kill_code(previous_names))
+    first, done = order_code(statements)
+    code += first
     code.append("simp: %s$" % ("true" if data["questionsimplify"] else "false"))
     code.append("stackfltsep: %s$" % mstring(data["decimals"]))
     code.extend(option_commands(data))
@@ -1075,6 +1105,8 @@ def evaluate(session, data, seed, resolver, previous_names=(), answers=None, tes
             if re.match(r"^[A-Za-z_%][A-Za-z0-9_%]*$", nm) and nm not in names:
                 names.append(nm)
         stmt_info.append({"index": k, "line": line, "source": clean[:200]})
+        if k in done:              # ordergreat etc.: run first (order_code)
+            continue
         # each statement separately through eval_string(): a syntax error then only affects
         # this statement (in one batch file it would stop everything after it). The explicit
         # "$" is needed: without one, eval_string() appends a terminator only if the text
@@ -1353,6 +1385,9 @@ def variant(session, data, seed, resolver, previous_names=(), load_includes=True
         load_includes = not skip
     if previous_names:
         code.append(kill_code(previous_names))
+    statements = split_statements(data["questionvariables"])
+    first, done = order_code(statements, markers=False)
+    code += first
     code.append("simp: %s$" % ("true" if data["questionsimplify"] else "false"))
     code.append("stackfltsep: %s$" % mstring(data["decimals"]))
     code.extend(option_commands(data))
@@ -1360,8 +1395,10 @@ def variant(session, data, seed, resolver, previous_names=(), load_includes=True
         code.append("stack_unit_si_declare(true)$")
     code.append("stack_randseed(%d)$" % seed)
     code.append(tick("start"))
-    for stmt, line, _ins in split_statements(data["questionvariables"]):
+    for k, (stmt, line, _ins) in enumerate(statements):
         clean = strip_comments(stmt)
+        if k in done:              # ordergreat etc.: run first (order_code)
+            continue
         if INCLUDE.search(clean) and not load_includes:
             continue
         # forbidden functions: checked in the statement as written - the load() that replaces
