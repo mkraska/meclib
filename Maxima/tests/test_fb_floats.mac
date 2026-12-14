@@ -31,11 +31,17 @@ fb_check(fb_floats(0.708*c, (3*sqrt(5)-6)*c*a, 0.01), false,
   "&nbsp;Missing variable \\({a}\\) (<code>a</code>).",
   "fb_floats: missing variable");
 
-/* ---- same variables, other structure: general hint ---- */
-fb_check(fb_floats(0.708*c*a^2, (3*sqrt(5)-6)*c*a, 0.01), false,
-  "&nbsp;Tut mir leid, leider habe ich keine konkreteren Hinweise.",
-  "&nbsp;Sorry, I have no more specific hints.",
+/* ---- same variables, other structure: no text (nothing specific to say; until 2026-12-14
+   "Sorry, I have no more specific hints.") ---- */
+fb_check(fb_floats(0.708*c*a^2, (3*sqrt(5)-6)*c*a, 0.01), false, "", "",
   "fb_floats: other power");
+
+/* ---- model answer 0, answer 0 (TM1 13 04a, 2026-12-14) ---- */
+fb_check(fb_floats(b_1, 0, 0), false, "&nbsp;Unerwartete Variable \\({{b}_{1}}\\).", "&nbsp;Unexpected variable \\({{b}_{1}}\\).",
+  "fb_floats: variable where 0 belongs -> unexpected variable");
+block([fb_dims: [a = "m"]],
+  fb_check(fb_floats(0, a, 0), false, "&nbsp;Fehlende Variable \\({a}\\) (<code>a</code>).", "&nbsp;Missing variable \\({a}\\) (<code>a</code>).",
+    "fb_floats: answer 0 -> no unit message (0 has no unit)"))$
 
 /* ---- sign errors: the sign belongs to the number (internal form), so fb_unit() reports it ---- */
 fb_check(fb_floats(-0.708*c*a, (3*sqrt(5)-6)*c*a, 0.01), false,

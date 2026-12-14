@@ -5,7 +5,7 @@
 The function works in three steps:
 
 1. Both answers are normalised with `expand(float(...))`. Exact constants such as `sqrt(5)` or `%pi` become decimal numbers, integer exponents stay integers, and factored forms are multiplied out (also inside roots and functions). Products of roots are combined first with `rootscontract()`, so that `sqrt(2)*sqrt(x)` (Maxima's form of `sqrt(2*x)`) and a single root agree; the same for `sqrt(a)*sqrt(...)`, which Maxima writes for `sqrt(a*(...))` when `a` is assumed positive.
-2. Both are split into their summands. Each summand is a number (its coefficient, with the sign) times a variable part, e.g. `-0.317*a*c/m`; decimal numbers inside the variable part (e.g. under a root) are replaced by a placeholder. Each summand of the model answer gets the summand of the answer with the same variable part. If no summand has a partner, the answer as a whole gets the feedback of [[fb_vars]] (and of the unit check, see below), or, if that has nothing to say, the hint "Sorry, I have no more specific hints."
+2. Both are split into their summands. Each summand is a number (its coefficient, with the sign) times a variable part, e.g. `-0.317*a*c/m`; decimal numbers inside the variable part (e.g. under a root) are replaced by a placeholder. Each summand of the model answer gets the summand of the answer with the same variable part. If no summand has a partner, the answer as a whole gets the feedback of [[fb_vars]] (and of the unit check, see below); if that has nothing to say, there is no text (`ok` is false). If the model answer is 0, the variables of the answer are reported as unexpected (e.g. "Unexpected variable b₁." for `b_1`), since [[fb_vars]] says nothing about a model answer 0. An answer 0 gets no unit message (0 has no unit), only e.g. "Missing variable a."
 3. The numbers are compared one by one, in the same position, with [[fb_unit]] and the relative tolerance `tol`. For each number outside the tolerance, a message names the student's number together with the deviation, e.g. "Number 0.75: The value is too large by at least 5%." If the answer contains only one number, the message gives only the deviation ("The value is too large by at least 5%."), since it can only mean that number; the same holds inside a function argument or exponent with one number. The student's number is shown with 4 significant figures (an exact answer gives long decimals), the expected value is not shown. Very small or large numbers (below 0.001, from 10⁶ on) are shown in scientific notation as the question option "scientific notation" says (e.g. 1.500×10⁻¹⁴), with the question's decimal separator. If the answer differs from its evaluated form (exact constants such as `2*sqrt(5)-6`, factored forms), the evaluated form is shown first, with the deviating numbers underlined, e.g. "Evaluated, your answer is 0.6833·a·c/m + g. Marked number 0.6833: Check the sign." Without it the student could not find the number, which he never typed; the marking also tells equal numbers apart. The marking is an underline: a colour (`\color`) needs a MathJax extension that Moodle may fail to load.
 
 4. Summands without a partner:
@@ -33,7 +33,8 @@ Returns a list `[text, ok]`:
 | `sqrt(6*g*a-(3*sqrt(5)-6)^2*c*a^2/m)` | `sqrt(a*(6*g-0.502*c*a/m))` | right (same skeleton after `expand`) |
 | `(3*sqrt(5)-6)*c*a` | `0.75*c*a` | "Number 0.75: The value is too large by at least 5%." |
 | `(3*sqrt(5)-6)*c*a` | `0.708*c` | "Missing variable a" |
-| `(3*sqrt(5)-6)*c*a` | `0.708*c*a^2` | general hint |
+| `(3*sqrt(5)-6)*c*a` | `0.708*c*a^2` | (no text, `ok` false) |
+| `0` | `b_1` | "Unexpected variable b₁." |
 | `g-(3-6/sqrt(5))*c*a/m` | `g-0.317*a^2*c/m` | the second summand marked, "Check the marked term." |
 | `g-(3-6/sqrt(5))*c*a/m` | `g-0.317*ac/m` | the second summand marked, "Unexpected variable ac. Missing variable a, c." |
 | `g-(3-6/sqrt(5))*c*a/m` | `g` | "Your result is right except for a missing term." |
@@ -82,3 +83,5 @@ Feedback variables:
 r: fb_floats(S_F, F, 0.01);
 ```
 Node: answer test `AlgEquiv`, SAns `r[2]`, TAns `true`; feedback `{@r[1]@}` in both branches.
+
+For vectors and matrices see [[fb_floats_matrix()]].

@@ -14,11 +14,14 @@ of the Moodle server) and the Maxima version of the server:
 Usage (in tools/workbench, Docker Desktop running):
 
     python stackapi.py build [--stack 2026080600] [--maxima 5.45.1]
-    python stackapi.py up | down | status
+    python stackapi.py up [--stack 2026080600] | down | status
 
-"build" downloads STACK and goemaxima into .cache/stackapi/, builds both images and writes
-.cache/stackapi/docker-compose.yml; "up" starts the two containers (the workbench does this on
-the first "check in STACK"), "down" stops them. The API listens on http://localhost:3080; a
+"build" downloads STACK and goemaxima into .cache/stackapi/, builds both images, records them in
+.cache/stackapi/settings-<version>.json and makes this version the active one (settings.json,
+docker-compose.yml). Several STACK versions can be built; "up --stack <version>" (and the workbench,
+for the STACK version chosen in its header) switches the containers to the images of that version
+without building (a few seconds). "up" starts the containers (the workbench does this on the
+first "check in STACK"), "down" stops them. The API listens on http://localhost:3080; a
 third container serves the Maxima files of the working copy to it (http://includes/<file>), for
 stack_include with the meclib source "local working copy".
 """
@@ -39,7 +42,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 CACHE = HERE / ".cache" / "stackapi"
 COMPOSE = CACHE / "docker-compose.yml"
-SETTINGS = CACHE / "settings.json"
+SETTINGS = CACHE / "settings.json"          # the active version (the one docker-compose.yml runs)
 STACK_REPO = "https://github.com/maths/moodle-qtype_stack"
 GOEMAXIMA_REPO = "https://github.com/mathinstitut/goemaxima"
 PORT = 3080
@@ -170,15 +173,67 @@ def build(version, maxima):
     maxima_image = "meclib-goemaxima:%s-%s" % (version, maxima)
     run(["docker", "build", "-t", maxima_image, "--build-arg", "MAXIMA_VERSION=" + maxima,
          "--build-arg", "SBCL_VERSION=" + sbcl, "--build-arg", "LIB_PATH=stack/%s/maxima" % version, "."], cwd=gm)
-    # 3. the compose file and the settings the workbench reads
-    COMPOSE.write_text(COMPOSE_TEXT.format(maxima_image=maxima_image, stack_image=stack_image, port=PORT,
+    # 3. the settings of this version, and this version as the active one (compose file)
+    s = {"stack": version, "release": prof.get("release"), "maxima": maxima,
+         "stack_image": stack_image, "maxima_image": maxima_image}
+    version_settings_file(version).write_text(json.dumps(s, indent=1), encoding="utf-8")
+    write_active(s)
+    print("\nBuilt %s and %s. Start with: python stackapi.py up" % (stack_image, maxima_image))
+
+
+def version_settings_file(version):
+    return CACHE / ("settings-%s.json" % version)
+
+
+def write_active(s):
+    """Makes the images of settings s the ones docker-compose.yml runs (settings.json)."""
+    CACHE.mkdir(parents=True, exist_ok=True)
+    COMPOSE.write_text(COMPOSE_TEXT.format(maxima_image=s["maxima_image"], stack_image=s["stack_image"], port=PORT,
                                            maxima_dir=(REPO / "Maxima").as_posix()),
                        encoding="utf-8", newline="\n")
     (CACHE / "php-meclib.ini").write_text(PHP_INI, encoding="utf-8", newline="\n")
-    SETTINGS.write_text(json.dumps({"stack": version, "release": prof.get("release"), "maxima": maxima,
-                                    "stack_image": stack_image, "maxima_image": maxima_image}, indent=1),
-                        encoding="utf-8")
-    print("\nBuilt %s and %s. Start with: python stackapi.py up" % (stack_image, maxima_image))
+    SETTINGS.write_text(json.dumps(s, indent=1), encoding="utf-8")
+
+
+def versions():
+    """{version: settings} of the STACK versions built on this machine (settings-<version>.json).
+    The active settings.json of a build before there were several versions counts as well."""
+    out = {}
+    for f in sorted(CACHE.glob("settings-*.json")):
+        try:
+            s = json.loads(f.read_text(encoding="utf-8"))
+            out[s["stack"]] = s
+        except (OSError, ValueError, KeyError):
+            pass
+    s = settings()
+    if s and s.get("stack") and s["stack"] not in out:
+        out[s["stack"]] = s
+        try:
+            version_settings_file(s["stack"]).write_text(json.dumps(s, indent=1), encoding="utf-8")
+        except OSError:
+            pass
+    return out
+
+
+def activate(version):
+    """Switches the API to the images of STACK version (built before): the compose file is written
+    for them and running containers are recreated (docker compose up -d). Nothing happens if the
+    version is the active one. RuntimeError if it was not built."""
+    s = settings()
+    if s and s.get("stack") == version:
+        return False
+    built = versions()
+    if version not in built:
+        rel = profile(version).get("release") or version
+        raise RuntimeError("the STACK API is not built for STACK %s yet - run: python stackapi.py build --stack %s "
+                           "--maxima <the server's Maxima, e.g. 5.45.1>" % (rel, version))
+    write_active(built[version])
+    if alive() and docker_ok():
+        r = subprocess.run(["docker", "compose", "-f", str(COMPOSE), "up", "-d"], cwd=CACHE,
+                           capture_output=True, text=True, timeout=600)
+        if r.returncode:
+            raise RuntimeError("docker compose up failed:\n" + ((r.stderr or "") + (r.stdout or ""))[-2000:])
+    return True
 
 
 def settings():
@@ -203,18 +258,29 @@ def alive(timeout=3):
         return False
 
 
-def status():
-    s = settings()
-    return {"built": bool(s), "settings": s, "docker": docker_ok() if s else None, "running": alive(), "url": URL}
+def status(version=None):
+    """built/settings: of STACK version (the workbench's choice) or else of the active one;
+    active: the version the containers run; versions: all built ones."""
+    built = versions()
+    active = settings()
+    s = built.get(version) if version else active
+    return {"built": bool(s), "settings": s, "active": (active or {}).get("stack"), "versions": sorted(built),
+            "docker": docker_ok() if s else None, "running": alive(), "url": URL}
 
 
-def up(wait=120, verbose=False):
+def up(wait=120, verbose=False, version=None):
     """Starts the containers (if needed) and waits until the API answers. Returns status().
+    version: the STACK version to run (switches the images first, see activate()).
     verbose (command line): Docker's output and the waiting are shown."""
     say = (lambda t: print(t, flush=True)) if verbose else (lambda t: None)
+    if version and activate(version):
+        say("switched to the images of STACK %s" % version)
+        t0 = time.time()
+        while time.time() - t0 < wait and not alive():
+            time.sleep(1)
     if alive():
         say("The STACK API is already running at " + URL)
-        return status()
+        return status(version)
     if not settings():
         raise RuntimeError("the STACK API images are not built yet - run: python stackapi.py build")
     say("checking Docker ...")
@@ -233,7 +299,7 @@ def up(wait=120, verbose=False):
         raise RuntimeError("the STACK API does not answer at %s after %d s - see: docker compose -f \"%s\" logs stack"
                            % (URL, wait, COMPOSE))
     say("running (%.0f s)" % (time.time() - t0))
-    return status()
+    return status(version)
 
 
 def down():
@@ -260,7 +326,7 @@ def call(route, body, timeout=900):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("command", choices=["build", "up", "down", "status"])
-    ap.add_argument("--stack", help="STACK version (config/stack/<version>), default: the newest")
+    ap.add_argument("--stack", help="STACK version (config/stack/<version>); build: default the newest; up: switch to it")
     ap.add_argument("--maxima", help="Maxima version of the Maxima server, e.g. 5.45.1 (default: goemaxima's)")
     a = ap.parse_args()
     if a.command == "build":
@@ -269,7 +335,7 @@ def main():
         build(version, a.maxima)
     elif a.command == "up":
         try:
-            print(json.dumps(up(verbose=True), indent=1))
+            print(json.dumps(up(verbose=True, version=a.stack), indent=1))
         except RuntimeError as err:
             sys.exit(str(err))
     elif a.command == "down":

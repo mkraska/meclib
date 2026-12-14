@@ -20,7 +20,10 @@ The review of the [[Meclib Workbench]] (Questions page, **Review** at the top of
 | [`lang.declaration`](#langdeclaration) | recommended | yes | Language declaration for meclib feedback |
 | [`text.math-delimiters`](#textmath-delimiters) | recommended | yes | Math delimiters |
 | [`text.raw-in-math`](#textraw-in-math) | required | yes | `{#...#}` in a formula |
+| [`text.unit-twice`](#textunit-twice) | hint | no | Unit shown twice |
 | [`text.html-comment`](#texthtml-comment) | recommended | yes | Castext inside an HTML comment |
+| [`text.html-attributes`](#texthtml-attributes) | recommended | yes | HTML tag without space between attributes |
+| [`text.math-space`](#textmath-space) | recommended | yes | No space between text and math |
 | **Inputs** | | | |
 | [`inputs.graphic`](#inputsgraphic) | recommended | yes | Settings of the graphic's input |
 | [`inputs.graphic-visible`](#inputsgraphic-visible) | hint | no | Graphic input visible |
@@ -29,7 +32,10 @@ The review of the [[Meclib Workbench]] (Questions page, **Review** at the top of
 | [`feedback.inputs`](#feedbackinputs) | recommended | no | Input used in the … |
 | [`matrix.feedback`](#matrixfeedback) | recommended / hint | partly | Element-wise feedback for a matrix input |
 | [`matrix.layout`](#matrixlayout) | recommended / hint | partly | Layout of a matrix input |
+| [`matrix.fb-floats`](#matrixfb-floats) | recommended / hint | partly | fb_floats_matrix() for a symbolic matrix input |
 | [`inputs.no-prt`](#inputsno-prt) | hint | yes | Input not graded by any PRT |
+| [`inputs.allowwords`](#inputsallowwords) | required | yes | Names students may not type |
+| [`inputs.word-lists`](#inputsword-lists) | hint | no | Word lists not checked by the workbench |
 | **PRTs and grading** | | | |
 | [`prt.simp`](#prtsimp) | recommended | yes | PRT simplification with fb_unit |
 | [`prt.feedbackformat`](#prtfeedbackformat) | recommended | yes | Format of PRT feedback |
@@ -73,6 +79,9 @@ The review of the [[Meclib Workbench]] (Questions page, **Review** at the top of
 | [`tests.graphic-input-empty`](#testsgraphic-input-empty) | required | no | Graphic input of a test is empty |
 | [`tests.missing-var`](#testsmissing-var) | required | no | Test input refers to a missing variable |
 | [`tests.none`](#testsnone) | recommended | yes | No question tests |
+| [`tests.empty`](#testsempty) | ? | yes | … |
+| **Other** | | | |
+| [`units.double`](#unitsdouble) | required | yes | Unit twice in … |
 
 ## Security
 
@@ -132,6 +141,15 @@ Level: **required** · automatic fix: **yes** · function `r_raw_in_math()`
 Message:
 > …: …× `{#...#}` inside `\(` `\)` or `\[` `\]` → `{@...@}`. Unevaluated (question bank, import), MathJax fails on "#" and Moodle does not save the question; `{@...@}` gives the LaTeX of the value and adds no delimiters inside a formula.
 
+### `text.unit-twice`
+
+Level: **hint** · automatic fix: **no** · function `r_unit_twice_text()`
+
+`{@X@}` followed by a unit written in TeX (\,\mathrm{N}, \,\rm{Nm}) where the question variable X has a unit already: the unit is shown twice ("3,6 N mm Nm"). Either the unit in the text or the one in the variable is to go - no automatic fix.
+
+Message:
+> …: … followed by a unit in TeX, but … has a unit already (…): the unit appears twice. Remove the unit from the text or from the variable.
+
 ### `text.html-comment`
 
 Level: **recommended** · automatic fix: **yes** · function `r_html_comment()`
@@ -140,6 +158,24 @@ An HTML comment is no comment for castext: a block, `{@...@}` or `{#...#}` insid
 
 Message:
 > <!-- ... --> hides text in the browser, but castext still evaluates what is inside: …. An `[[include]]` there is still fetched when the question is compiled (and fails if the file is gone), a `{@...@}` still computed. The fix turns these comments into `[[comment]] ... [[/comment]]`, which castext skips.
+
+### `text.html-attributes`
+
+Level: **recommended** · automatic fix: **yes** · function `r_html_attributes()`
+
+An HTML tag in castext with a quoted attribute value directly followed by the next attribute, as in `<img alt="" width="330 "class="img-responsive" ...>` (TM3 09 03): an HTML parse error that browsers repair, but a Markdown processor may not take it for a tag and show it as text (the workbench preview does). Moodle shows it today; relying on that is fragile. The fix inserts the missing space. `[[jsxgraph]]` blocks and `{@...@}` / `{#...#}` are not looked at.
+
+Message:
+> In … HTML tag(s) a quoted attribute value is directly followed by the next attribute: …. That is an HTML parse error: browsers repair it, but a Markdown processor may not take it for a tag and show it as text (the workbench preview does). Moodle shows it today - relying on that is fragile. The fix inserts the missing space.
+
+### `text.math-space`
+
+Level: **recommended** · automatic fix: **yes** · function `r_math_space()`
+
+No space between text and a math region (`\(` `\)`, `\\\(` `\\\)` in Markdown, `{@...@}` outside math), e.g. "Kraft`\(`F`\)`wirkt" or "beträgt`{@F@}`": the text runs into the formula. Punctuation, hyphen, brackets and HTML tags next to the math are fine, as is everything inside math (`\(`a=`{@la@}`L`\)`). The fix inserts the spaces.
+
+Message:
+> In … place(s) text runs directly into a formula or out of it: …. A space belongs between text and a math region. The fix inserts the space(s).
 
 ## Inputs
 
@@ -206,7 +242,7 @@ Level: **recommended / hint** · automatic fix: **partly** · function `r_matrix
 
 Matrix inputs (wiki "Matrix input", "Matrix Feedback").
 
-Element-wise feedback. PRT X gets the feedback variable [txt, isOK]: fb_unit_matrix(S_X, T, tol) (numeric: a numeric answer test, fb_unit or the old toList pattern; the answer test becomes AlgEquiv isOK = true, toList is removed) or txt: fb_vars_matrix(S_X, T, vars) (otherwise; AlgEquiv on the matrix stays), feedback `{@txt@}` in both branches, quiet. T is the input's model answer; tolerance and vars are taken from the old PRT, simple symbol labels of the old per-component feedback become the label list. PRTs with several nodes or other feedback text get a hint only.
+Element-wise feedback. PRT X gets the feedback variable [txt, isOK]: fb_unit_matrix(S_X, T, tol) (numeric: a numeric answer test, fb_unit or the old toList pattern; the answer test becomes AlgEquiv isOK = true, toList is removed) or [txt, isOK]: fb_floats_matrix(S_X, T, 0) (otherwise; AlgEquiv on the matrix stays, the input allows decimal numbers, which fb_floats() needs) - txt: fb_vars_matrix(S_X, T, vars) where the old feedback checked the terms of a list of variables (fb_vars(.., [a, b])), which fb_floats() does not do. Feedback `{@txt@}` in both branches, quiet. T is the input's model answer; tolerance and vars are taken from the old PRT, simple symbol labels of the old per-component feedback become the label list. PRTs with several nodes or other feedback text get a hint only.
 
 Messages:
 > PRT … (matrix input …): add  …  to the feedback variables; feedback `{@txt@}` in both branches, quiet…. Labels: ….
@@ -228,6 +264,18 @@ Messages:
 
 See also: https://github.com/mkraska/meclib/wiki/Matrix-input
 
+### `matrix.fb-floats`
+
+Level: **recommended / hint** · automatic fix: **partly** · function `r_matrix_fb_floats()`
+
+A PRT of a matrix input with txt: fb_vars_matrix(S_X, T, []) (no list of variables) only reports missing and unexpected variables - not a wrong sign, a wrong factor, a missing term or a variable where 0 belongs. The fix writes [txt, isOK]: fb_floats_matrix(S_X, T, 0) (labels kept) and lets the input accept decimal numbers, which fb_floats() needs; the answer test (exact) stays. With a list of variables for the term check, fb_vars_matrix() stays (TM1 13 04a, 2026-12-14).
+
+Messages:
+> PRT …: … reports only missing and unexpected variables, not a wrong sign, a wrong factor, a missing term or a variable where 0 belongs. The fix writes … (labels kept); the input … then accepts decimal numbers. The answer test (exact) stays.
+> PRT …: … reports only variables; fb_floats_matrix() says more, but isOK is used already - convert by hand.
+
+See also: https://github.com/mkraska/meclib/wiki/fb_floats_matrix()
+
 ### `inputs.no-prt`
 
 Level: **hint** · automatic fix: **yes** · function `r_input_prt()`
@@ -236,6 +284,26 @@ Inputs and PRTs that do not meet: an input that no PRT reads is never graded (of
 
 Message:
 > Input … is read by no PRT (feedback variables, SAns, TAns, test options), so its answer is never graded. Add a PRT for it, or delete the input if it is left over (the fix deletes it with its placeholders).
+
+### `inputs.allowwords`
+
+Level: **required** · automatic fix: **yes** · function `r_allowwords()`
+
+A name in the model answer (through the question variables) that students may not type: STACK accepts only names of at most two characters, names ending in a digit, names it knows (Delta, omega, ...) and the input's allowed words - any other answer with it is invalid ("Forbidden variable or constant: Fhat", TM3 08 07). Names with underscores are checked part by part (Delta_p, F_Ax are fine). For the names input of a meclib graphic: the names of its forces and moments. The fix adds the names to the input's allowed words.
+
+Message:
+> Input …: the model answer uses …, which STACK does not accept in a student's answer (only names of at most two characters, names ending in a digit, names STACK knows such as Delta or omega, and the allowed words of the input). Every answer with … would be invalid. The fix adds … to the allowed words of the input.
+
+See also: https://github.com/mkraska/meclib/wiki/Labels-and-names
+
+### `inputs.word-lists`
+
+Level: **hint** · automatic fix: **no** · function `r_input_word_lists()`
+
+inputs.word-lists (hint): STACK's placeholders such as `[[BASIC-ALGEBRA]]` in the allowed or forbidden words of an input stand for word lists in STACK's PHP code; the workbench does not resolve them, so it does not check those words in answers (STACK does).
+
+Message:
+> Input …: … in the allowed or forbidden words - the workbench does not know the words of such lists and does not check them in answers; STACK does.
 
 ## PRTs and grading
 
@@ -651,7 +719,24 @@ Message:
 
 Level: **recommended** · automatic fix: **yes** · function `r_tests_none()`
 
-A question with inputs needs question tests (agents/stack_essentials.md). The fix adds test case "TAns" with the model answers as written (e.g. the name of a question variable, so it holds for every variant; a choice input gets its correct entries; an input bound to a graphic is left to the page, which takes what the graphic writes when it shows the model answer). The model answers are the model solution and the PRTs' actual behaviour with them is taken as correct, whichever branches it takes: the fix leaves the expected results empty, and the Questions page then runs the test on the variant in the preview and writes its result (score, penalty, full route) as the expected one. The test is not approved: autogenerated tests are approved by hand.
+A question with inputs needs question tests. The fix adds test case "TAns" with the model answers as written (e.g. the name of a question variable, so it holds for every variant; a choice input gets its correct entries; an input bound to a graphic is left to the page, which takes what the graphic writes when it shows the model answer). The Questions page then runs the test on the variant in the preview and writes its result (score, penalty, full route) as the expected one. The test is not approved: autogenerated tests are approved by hand.
 
 Message:
 > The question has inputs but no question tests; STACK's guidelines want a test per branch of every PRT. The fix adds test "TAns" with the model answers (…). They are the model solution, so what the PRTs do with them is taken as correct: the test is run on the variant in the preview and its result (score, penalty, full route) becomes the expected one. Check it in the Tests column and approve the test.
+
+### `tests.empty`
+
+Level: **?** · automatic fix: **yes** · function `r_tests_empty()`
+
+A question test without inputs (none, or all empty): with no expected results either it tests nothing (recommended); with expected results it checks the empty answer (hint) - which makes sense only when an input is bound to a graphic, whose initial state already gives feedback (then no finding). The fix replaces the test (same number) by a test "TAns" with the model answers; the Questions page then runs it and writes its result as the expected one, as after the fix of tests.none. A further empty test, or one in a question that has a test with the model answers already, is deleted by the fix instead.
+
+## Other
+
+### `units.double`
+
+Level: **required** · automatic fix: **yes** · function `r_units_double()`
+
+stackunits(X, U) with a question variable X that has a unit already (stackunits(M0, N*m) with M0: stackunits(3.6, N*mm) or 3.6*N*mm): the unit is there twice and the value is no quantity STACK can compare. Checked: question test inputs, model answers of inputs, TAns of PRT nodes. The fix writes X alone; a question test changed so has to be run and approved again.
+
+Message:
+> …: … - … has a unit already (…), stackunits() adds a second one. The fix writes … alone….

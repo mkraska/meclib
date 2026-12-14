@@ -112,4 +112,97 @@ fb_check_str(fb_vars_matrix(matrix([a],[c]), matrix([a, c])),
   "<br>The matrix does not have the expected size.",
   "fb_vars_matrix: size mismatch");
 
+/* ---- simplification off (a PRT with simp false, as meclib recommends with fb_unit): the loops
+   counted 1, 1+1, ... - "apply: subscript must be an integer; found: 1+1" (TM1 13 02, 2026-12-10) ---- */
+fb_check(block([simp: false], fb_unit_matrix(matrix([1.0],[2.5]), matrix([1.0],[2.0]), 0.005)),
+  false,
+  "<br>\\({y}\\)-Komponente:&nbsp;Der Betrag ist um mindestens 20% zu gro&szlig;.",
+  "<br>\\({y}\\)-component:&nbsp;The value is too large by at least 20%.",
+  "fb_unit_matrix: simp false, column vector");
+
+fb_check(block([simp: false], fb_unit_matrix(matrix([1.0, 3],[2.5, 4]), matrix([1.0, 3],[2.0, -4]), 0.005)),
+  false,
+  "<br>Zeile 2, Spalte 1:&nbsp;Der Betrag ist um mindestens 20% zu gro&szlig;.<br>Zeile 2, Spalte 2:&nbsp;Pr&uuml;fen Sie das Vorzeichen.",
+  "<br>Row 2, column 1:&nbsp;The value is too large by at least 20%.<br>Row 2, column 2:&nbsp;Check the sign.",
+  "fb_unit_matrix: simp false, 2x2 matrix");
+
+fb_check(block([simp: false], fb_unit_matrix(matrix([1.0],[2.5]), matrix([1.0],[2.0]), 0.005, ["links", "rechts"])),
+  false,
+  "<br>rechts:&nbsp;Der Betrag ist um mindestens 20% zu gro&szlig;.",
+  "<br>rechts:&nbsp;The value is too large by at least 20%.",
+  "fb_unit_matrix: simp false, string labels");
+
+fb_check(block([simp: false], fb_unit_matrix(matrix([1.0],[2.0],[3.0]), matrix([1.0],[2.0],[3.0]), 0.005)),
+  true, "", "", "fb_unit_matrix: simp false, all correct");
+
+fb_check_str(block([simp: false], fb_vars_matrix(matrix([a+b],[c]), matrix([a],[c+d]), [], "index")),
+  "<br>Element 1:&nbsp;Unerwartete Variable \\({b}\\).<br>Element 2:&nbsp;Fehlende Variable \\({d}\\) (<code>d</code>).",
+  "<br>Element 1:&nbsp;Unexpected variable \\({b}\\).<br>Element 2:&nbsp;Missing variable \\({d}\\) (<code>d</code>).",
+  "fb_vars_matrix: simp false, index labels");
+
+/* ---- fb_floats_matrix: element-wise fb_floats() (TM1 13 04a, 2026-12-14); units of the
+   variables declared, so that the unit check of fb_floats() takes part ---- */
+block([fb_dims: [a = "m", b_1 = "m", b_2 = "m", c_1 = "m", c_2 = "m"]],
+  fb_check(fb_floats_matrix(matrix([0],[b_1+b_2],[0]), matrix([0],[b_1+b_2],[0]), 0),
+    true,
+    "",
+    "",
+    "fb_floats_matrix: all components right -> no text"))$
+
+block([fb_dims: [a = "m", b_1 = "m", b_2 = "m", c_1 = "m", c_2 = "m"]],
+  fb_check(fb_floats_matrix(matrix([0],[b_1],[b_1]), matrix([0],[b_1+b_2],[0]), 0),
+    false,
+    "<br>\\({y}\\)-Komponente:&nbsp;Ihr Ergebnis ist bis auf einen fehlenden Term richtig.<br>\\({z}\\)-Komponente:&nbsp;Unerwartete Variable \\({{b}_{1}}\\).",
+    "<br>\\({y}\\)-component:&nbsp;Your result is right except for a missing term.<br>\\({z}\\)-component:&nbsp;Unexpected variable \\({{b}_{1}}\\).",
+    "fb_floats_matrix: missing term (y), variable where 0 belongs (z)"))$
+
+block([fb_dims: [a = "m", b_1 = "m", b_2 = "m", c_1 = "m", c_2 = "m"]],
+  fb_check(fb_floats_matrix(matrix([a],[0],[c_1]), matrix([-a],[0],[c_2]), 0),
+    false,
+    "<br>\\({x}\\)-Komponente:&nbsp;Pr&uuml;fen Sie das Vorzeichen.<br>\\({z}\\)-Komponente:&nbsp;Unerwartete Variable \\({{c}_{1}}\\).&nbsp;Fehlende Variable \\({{c}_{2}}\\) (<code>c_2</code>).",
+    "<br>\\({x}\\)-component:&nbsp;Check the sign.<br>\\({z}\\)-component:&nbsp;Unexpected variable \\({{c}_{1}}\\).&nbsp;Missing variable \\({{c}_{2}}\\) (<code>c_2</code>).",
+    "fb_floats_matrix: sign (x), other variable (z)"))$
+
+block([fb_dims: [a = "m", b_1 = "m", b_2 = "m", c_1 = "m", c_2 = "m"]],
+  fb_check(fb_floats_matrix(matrix([a],[0],[2*c_1]), matrix([a],[0],[c_1]), 0),
+    false,
+    "<br>\\({z}\\)-Komponente:&nbsp;Ausgewertet entspricht Ihre Eingabe \\({{\\underline{2}}\\,{c}_{1}}\\).&nbsp;Der Betrag ist um mindestens 100% zu gro&szlig;.",
+    "<br>\\({z}\\)-component:&nbsp;Evaluated, your answer is \\({{\\underline{2}}\\,c_{1}}\\).&nbsp;The value is too large by at least 100%.",
+    "fb_floats_matrix: factor 2 marked (z)"))$
+
+block([fb_dims: [a = "m", b_1 = "m", b_2 = "m", c_1 = "m", c_2 = "m"]],
+  fb_check(fb_floats_matrix(matrix([0],[0],[c_1]), matrix([a],[0],[c_1]), 0),
+    false,
+    "<br>\\({x}\\)-Komponente:&nbsp;Fehlende Variable \\({a}\\) (<code>a</code>).",
+    "<br>\\({x}\\)-component:&nbsp;Missing variable \\({a}\\) (<code>a</code>).",
+    "fb_floats_matrix: 0 for a - no unit message"))$
+
+block([fb_dims: [a = "m", b_1 = "m", b_2 = "m", c_1 = "m", c_2 = "m"]],
+  fb_check(fb_floats_matrix(matrix([0.71*a],[0],[c_1]), matrix([sqrt(2)/2*a],[0],[c_1]), 0.01),
+    true,
+    "",
+    "",
+    "fb_floats_matrix: rounded number within tol"))$
+
+block([fb_dims: [a = "m", b_1 = "m", b_2 = "m", c_1 = "m", c_2 = "m"]],
+  fb_check(fb_floats_matrix(matrix([-a],[0],[c_1]), matrix([a],[0],[c_1]), 0, ['x_E, 'y_E, 'z_E]),
+    false,
+    "<br>\\({{x}_{E}}\\):&nbsp;Ausgewertet entspricht Ihre Eingabe \\({-{\\underline{1}}\\,a}\\).&nbsp;Pr&uuml;fen Sie das Vorzeichen.",
+    "<br>\\({{x}_{E}}\\):&nbsp;Evaluated, your answer is \\({-{\\underline{1}}\\,a}\\).&nbsp;Check the sign.",
+    "fb_floats_matrix: label list"))$
+
+block([fb_dims: [a = "m", b_1 = "m", b_2 = "m", c_1 = "m", c_2 = "m"]],
+  fb_check(fb_floats_matrix(matrix([a],[0]), matrix([a],[0],[c_1]), 0),
+    false,
+    "<br>Die Matrix hat nicht die erwartete Gr&ouml;&szlig;e.",
+    "<br>The matrix does not have the expected size.",
+    "fb_floats_matrix: size mismatch"))$
+
+block([fb_dims: [a = "m", b_1 = "m", b_2 = "m", c_1 = "m", c_2 = "m"]],
+  fb_check(block([simp: false], fb_floats_matrix(matrix([-a],[0],[c_1]), matrix([a],[0],[c_1]), 0)),
+    false,
+    "<br>\\({x}\\)-Komponente:&nbsp;Ausgewertet entspricht Ihre Eingabe \\({-{\\underline{1}}\\,a}\\).&nbsp;Pr&uuml;fen Sie das Vorzeichen.",
+    "<br>\\({x}\\)-component:&nbsp;Evaluated, your answer is \\({-{\\underline{1}}\\,a}\\).&nbsp;Check the sign.",
+    "fb_floats_matrix: simp false"))$
+
 kill(x, y, x_A, y_A)$

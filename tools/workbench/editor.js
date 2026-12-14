@@ -464,8 +464,9 @@
     }
     if (word.length < 1) return null;
     const rank = { meclib: 0, variable: 0, object: 3, stack: 1, extra: 1, maxima: 2 };
-    const list = help.list.filter((e) => e.kind !== "object" && e.name.startsWith(word) && e.name !== word)
-      .sort((a, b) => (rank[a.kind] - rank[b.kind]) || a.name.localeCompare(b.name)).slice(0, 60)
+    // the exact match first: it shows that the name is known (fb_unit next to fb_unit_matrix, fb_unitOK)
+    const list = help.list.filter((e) => e.kind !== "object" && e.name.startsWith(word))
+      .sort((a, b) => ((b.name === word) - (a.name === word)) || (rank[a.kind] - rank[b.kind]) || a.name.localeCompare(b.name)).slice(0, 60)
       .map((e) => ({
         text: e.name + "(", displayText: e.name, entry: e,
         render: (el) => { el.innerHTML = `<span class="hn">${escHTML(e.name)}</span> <span class="hs">${escHTML(e.sig.slice(e.name.length))}</span> <span class="hk">${e.kind}</span>`; },
@@ -473,6 +474,10 @@
           if (e.kind === "variable") {     // an assignment: name: [ ... ]
             c.replaceRange(e.name + ": [", data.from, data.to, "complete");
             autoClose(c, "]");
+            return;
+          }
+          if (c.getRange(data.to, { line: data.to.line, ch: data.to.ch + 1 }) === "(") {   // the bracket is there already
+            c.replaceRange(e.name, data.from, data.to, "complete");
             return;
           }
           c.replaceRange(e.name + "(", data.from, data.to, "complete");

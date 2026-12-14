@@ -32,6 +32,13 @@ deg2rad(expr):= subst(deg=%pi/180, expr);
 fb_strip_list(_list_of_things):= castext("[[define _first='true'/]][[foreach _thing='_list_of_things']][[if test='not _first']], [[else]][[define _first='false'/]][[/if]]{@_thing@}[[/foreach]]"); 
 /* fb_strip_list function proposed by Matti Harjula 2022 04 10 */
 
+/* The value of an answer without STACK's display forms (displaydp, from dispdp()/dispsf(), and the
+   like): a question test or model answer written as dispsf(x,4) is displaydp(..., 2), which a student
+   never enters; float() inside the fb_ functions would make it displaydp(..., 2.0), whose TeX output
+   then fails ("Unknown format directive ~,2.0f", TM1 11 04, 2026-11-27). Used by every fb_ function
+   that takes an answer (fb_vars, fb_unit, fb_coeffs, fb_dimension, fb_floats). */
+fb_nodisp(%_x) := remove_disp(remove_displaydp(%_x));
+
 fb_vars(%_sans,%_tans, [%_opt] ) := block(
   [%_vars, %_label, %_tol, %_tansvar,%_sansvar,%_extras, %_missing, simp, %_txt, %_L,
     str_unexpected_variable: fb_lang("&nbsp;Unerwartete Variable ", "&nbsp;Unexpected variable "),
@@ -39,6 +46,7 @@ fb_vars(%_sans,%_tans, [%_opt] ) := block(
     str_check_term: fb_lang("&nbsp;Pr&uuml;fen Sie den Term mit ", "&nbsp;Check the term with "),
     str_check_terms: fb_lang("&nbsp;Pr&uuml;fen Sie die Terme mit ", "&nbsp;Check the terms with ")
   ],
+  %_sans: fb_nodisp(%_sans), %_tans: fb_nodisp(%_tans),
   simp: true, /* Extract vars with simp:true does mean that "x/x+y" -> [y] */
   if length(%_opt)>0 then %_vars: %_opt[1] else %_vars: [],
   if length(%_opt)>1 then %_label: %_opt[2] else %_label: "",
@@ -108,6 +116,7 @@ fb_unit(%_sans, %_tans, %_tol) := block([%_snum, %_tnum, %_sunit, %_tunit, %_oom
   str_large_1: fb_lang("&nbsp;Der Betrag ist um mindestens ", "&nbsp;The value is too large by at least "),
   str_large_2: fb_lang("% zu gro&szlig;.", "%.")
   ],
+  %_sans: fb_nodisp(%_sans), %_tans: fb_nodisp(%_tans),
  simp:true,
   /* Debug strings */
   if debug then debug1: "tnum=0 and snum=0 (because debug=true. Would be empty otherwise.)" else debug1:"",
@@ -210,6 +219,7 @@ fb_coeffs(%_sans, %_tans, %_tol, %_description):=block(
     str_coeff_at: fb_lang("&nbsp;Koeffizient bei ", "&nbsp;Coefficient of "),
     str_equation_ok: fb_lang("&nbsp;Die Gleichung stimmt.", "&nbsp;The equation is correct.")
   ],
+  %_sans: fb_nodisp(%_sans), %_tans: fb_nodisp(%_tans),
   %_vcheck: fb_vars(%_sans, %_tans, [], "", %_tol),
   if %_vcheck # "" then return([castext_concat(%_txt, %_vcheck), false]),
   %_vars: listofvars(%_tans),
@@ -420,6 +430,7 @@ texput(%_uA, "\\mathrm{A}")$ texput(%_uK, "\\mathrm{K}")$ texput(%_umol, "\\math
 fb_dims_show(%_d) := subst(['%_dL = '%_um, '%_dM = '%_ukg, '%_dT = '%_us, '%_dI = '%_uA, '%_dK = '%_uK, '%_dN = '%_umol], %_d);
 /* feedback on the dimension of a whole answer, "" if it is right or cannot be checked */
 fb_dimension(%_sans, %_tans) := block([simp: true, %_tab: fb_dims_table(), %_ds, %_dt, %_du, %_tu],
+  %_sans: fb_nodisp(%_sans), %_tans: fb_nodisp(%_tans),
   if %_tab = [] then return(""),
   %_dt: fb_dims_target(float(%_tans), %_tab), %_ds: fb_dims_of(float(%_sans), %_tab),
   if fb_dims_bad(%_dt) or %_ds = '%_dunk or is(%_ds = %_dt) then return(""),
@@ -469,7 +480,7 @@ fb_floats_repl(%_x) := if fb_floats_call(%_x) # false then block([%_r],
    but with fb_unit's blurred messages ("too large by at least 0.3%") - fb_unit(..., 0) would give
    the exact deviation, which students could use to correct their result by proportion. A relative
    tolerance of 1e-9 stands for 0: it also ignores rounding noise of float(). */
-fb_floats(%_sans, %_tans, %_tol) := fb_floats_main(%_sans, %_tans, if %_tol = 0 or %_tol = 0.0 then 1e-9 else %_tol, false);
+fb_floats(%_sans, %_tans, %_tol) := fb_floats_main(fb_nodisp(%_sans), fb_nodisp(%_tans), if %_tol = 0 or %_tol = 0.0 then 1e-9 else %_tol, false);
 /* %_inner: the arguments of a call (recursion); their evaluated form is shown for deviating
    numbers if it has more than one summand, since the student typed the argument in another form */
 fb_floats_main(%_sans, %_tans, %_tol, %_inner) := block([simp: true, %_s, %_t, %_sT, %_tT, %_used, %_pairs: [], %_us, %_ut: [],
@@ -477,7 +488,6 @@ fb_floats_main(%_sans, %_tans, %_tol, %_inner) := block([simp: true, %_s, %_t, %
     %_s0, %_sc, %_tc, %_tu2, %_argtxt: "", %_nnum, %_back: [], %_lone: [], %_fcalls: [], %_fraw: [], %_others, fb_floats_nums, fb_floats_rnew, fb_floats_rk,
     str_value: fb_lang("&nbsp;Zahlenwert ", "&nbsp;Number "),
     str_marked: fb_lang("&nbsp;Markierter Zahlenwert ", "&nbsp;Marked number "),
-    str_structure: fb_lang("&nbsp;Tut mir leid, leider habe ich keine konkreteren Hinweise.", "&nbsp;Sorry, I have no more specific hints."),
     str_term: fb_lang("&nbsp;Pr&uuml;fen Sie den markierten Term.", "&nbsp;Check the marked term."),
     str_terms: fb_lang("&nbsp;Pr&uuml;fen Sie die markierten Terme.", "&nbsp;Check the marked terms."),
     str_missing: fb_lang("&nbsp;Ihr Ergebnis ist bis auf einen fehlenden Term richtig.", "&nbsp;Your result is right except for a missing term."),
@@ -531,9 +541,13 @@ fb_floats_main(%_sans, %_tans, %_tol, %_inner) := block([simp: true, %_s, %_t, %
       if %_m = 0 and not %_used[%_i] and is(%_sT[%_i][1] = %_tT[%_j][1]) then %_m: %_i,
     if %_m > 0 then (%_used[%_m]: true, %_pairs: endcons([%_m, %_j], %_pairs)) else %_ut: endcons(%_j, %_ut)),
   %_us: sublist(makelist(%_i, %_i, length(%_sT)), lambda([%_i], not %_used[%_i])),
-  /* no summand in common: feedback on the whole answer (dimension, variables or a general hint) */
+  /* no summand in common: feedback on the whole answer (dimension, variables). An answer 0 has no
+     unit to check (0 is 0 m as well as 0 N). For a model answer 0, fb_vars() says nothing (it
+     says nothing for a model answer free of variables and zero): the variables of the answer are
+     reported as unexpected (fb_vars() against 1), e.g. b_1 where 0 belongs (TM1 13 04a) */
   if %_pairs = [] then (
-    %_txt: castext_concat(fb_dimension(%_sans, %_tans), fb_vars(%_sans, %_tans)),
+    %_txt: if numberp(%_t) and is(%_t = 0.0) then fb_vars(%_sans, 1)       /* normalised: 0 is 0.0 */
+      else castext_concat(if numberp(%_s) and is(%_s = 0.0) then "" else fb_dimension(%_sans, %_tans), fb_vars(%_sans, %_tans)),
     /* nothing else to say, but calls without a partner (e.g. asin where the model answer has
        acos): the evaluated form with these calls marked */
     if %_txt = "" and %_argtxt = "" and %_lone # [] then (
@@ -544,7 +558,7 @@ fb_floats_main(%_sans, %_tans, %_tol, %_inner) := block([simp: true, %_s, %_t, %
       %_txt: castext_concat(castext("[[lang code='de']]&nbsp;Ausgewertet entspricht Ihre Eingabe {@%_disp@}.[[/lang]][[lang code='en,other']]&nbsp;Evaluated, your answer is {@%_disp@}.[[/lang]]"),
         castext_concat(if %_fcalls # [] then str_fun else "",
           if %_others = [] then "" else if length(%_others) = 1 then str_term else str_terms))),
-    if %_txt = "" and %_argtxt = "" then %_txt: str_structure,
+    /* nothing specific to say: no text (a general "no more specific hints" said nothing) */
     return([castext_concat(%_argtxt, %_txt), false])),
   /* the numbers of the common summands; fb_unit() reports the deviation also for a matching
      number: only numbers outside the tolerance, as [summand of the answer, position, numbers] */
@@ -625,7 +639,7 @@ fb_numberOK(%_snum, %_tnum, %_tol):=stringp(fb_number(%_snum, %_tnum, %_tol));
    Matrices that are not vectors always get "Zeile i, Spalte j" unless a list is given.
    A list given instead of a matrix is taken as a column vector. */
 fb_matrix_label(%_i, %_j, %_n, %_m, %_labels) := block([%_k, %_lab, %_c],
-  %_k: (%_i - 1)*%_m + %_j,
+  %_k: block([simp: true], (%_i - 1)*%_m + %_j),
   if matrixp(%_labels) then %_labels: flatten(args(%_labels)),
   if listp(%_labels) and %_k <= length(%_labels) then (
     %_lab: %_labels[%_k],
@@ -640,6 +654,9 @@ fb_matrix_label(%_i, %_j, %_n, %_m, %_labels) := block([%_k, %_lab, %_c],
   ),
   castext("<br>[[lang code='de']]Zeile {#%_i#}, Spalte {#%_j#}:[[/lang]][[lang code='en,other']]Row {#%_i#}, column {#%_j#}:[[/lang]]")
 );
+/* 1, ..., n as integers: a for loop under simp:false (a PRT with simplification off, as meclib
+   recommends with fb_unit) counts 1, 1+1, ..., which is no index (TM1 13 02, 2026-12-10) */
+fb_count(%_n) := block([simp: true], makelist(%_k, %_k, 1, %_n));
 /* common checks: returns "" or the message for non-matrix or differently sized answers */
 fb_matrix_shape(%_sans, %_tans) := block(
   [str_not_matrix: sconcat("<br>", fb_lang("Die Eingabe ist keine Matrix.", "The input is not a matrix.")),
@@ -656,7 +673,7 @@ fb_unit_matrix(%_sans, %_tans, %_tol, [%_opt]) := block(
   %_shape: fb_matrix_shape(%_sans, %_tans),
   if %_shape # "" then return([%_shape, false]),
   [%_n, %_m]: matrix_size(%_tans),
-  for %_i thru %_n do for %_j thru %_m do (
+  for %_i in fb_count(%_n) do for %_j in fb_count(%_m) do (
     /* the flag must not depend on debug, which makes fb_unit() report in-tolerance values too */
     %_r0: block([debug: false], fb_unit(%_sans[%_i, %_j], %_tans[%_i, %_j], %_tol)),
     if %_r0 # "" then %_ok: false,
@@ -676,12 +693,33 @@ fb_vars_matrix(%_sans, %_tans, [%_opt]) := block(
   %_shape: fb_matrix_shape(%_sans, %_tans),
   if %_shape # "" then return(%_shape),
   [%_n, %_m]: matrix_size(%_tans),
-  for %_i thru %_n do for %_j thru %_m do (
+  for %_i in fb_count(%_n) do for %_j in fb_count(%_m) do (
     %_r: fb_vars(%_sans[%_i, %_j], %_tans[%_i, %_j], %_vars, "", %_tol),
     if %_r # "" then
       %_txt: castext_concat(%_txt, castext_concat(fb_matrix_label(%_i, %_j, %_n, %_m, %_labels), %_r))
   ),
   %_txt
+);
+
+/* https://github.com/mkraska/meclib/wiki/fb_floats_matrix() */
+/* Element-wise fb_floats() for symbolic matrix (vector) answers with decimal numbers: returns
+   [text, isOK] like fb_unit_matrix(), isOK true iff fb_floats() accepts every element (the numbers
+   within tol, the same summands). Labels as for fb_unit_matrix(). (TM1 13 04a, 2026-12-14) */
+fb_floats_matrix(%_sans, %_tans, %_tol, [%_opt]) := block(
+  [%_labels, %_txt: "", %_ok: true, %_n, %_m, %_r, %_shape],
+  %_labels: if length(%_opt) > 0 then %_opt[1] else "xyz",
+  if listp(%_sans) then %_sans: transpose(matrix(%_sans)),
+  if listp(%_tans) then %_tans: transpose(matrix(%_tans)),
+  %_shape: fb_matrix_shape(%_sans, %_tans),
+  if %_shape # "" then return([%_shape, false]),
+  [%_n, %_m]: matrix_size(%_tans),
+  for %_i in fb_count(%_n) do for %_j in fb_count(%_m) do (
+    %_r: fb_floats(%_sans[%_i, %_j], %_tans[%_i, %_j], %_tol),
+    if not %_r[2] then %_ok: false,
+    if %_r[1] # "" then
+      %_txt: castext_concat(%_txt, castext_concat(fb_matrix_label(%_i, %_j, %_n, %_m, %_labels), %_r[1]))
+  ),
+  [%_txt, %_ok]
 );
 
 /* https://github.com/mkraska/meclib/wiki/fb_dim */

@@ -73,9 +73,25 @@ Endpoints
                             or {path, rev, name} appended to an existing file; optional
                             questionvariables, questiontext
   POST /api/q/duplicate     {path, index, rev} copy of a question, right after it
+  POST /api/q/cancel        {token} stop the test run with this progress token before its next test
+  POST /api/q/variants: also start (first seed of the survey, default 1)
+  POST /api/q/teststatus    {path, index} stored results of the question tests ({tests: {testcase:
+                            {m: {seed: passed}, a: {...}, current, date}}}); .../save with
+                            results: {testcase: {m, a}} stores those of a run
+  POST /api/q/stacktest     {path, index, seed, src, lang, testcases} question tests run by STACK
+                            itself (STACK API, /test) on this variant
+  POST /api/q/stackcheck    {path, index, seed, src, lang, answers, inputs} Check of the preview in
+                            STACK itself (STACK API: grade, validate per input), STACK's HTML
   POST /api/q/stackgrade    {path, index, seed, src, lang, runs: [{testcase, answers}]} answers of
                             question tests graded by STACK itself (STACK API in Docker, stackapi.py)
   GET  /api/stackapi/status the STACK API: built, running, versions
+  GET  /api/git/status?path=P  the gitsync repository of the question file P (gitsync_wb.py): Moodle
+                            course and bank, state of its questions, uncommitted changes; current: P
+  GET  /api/git/job         the running (or last) gitsync run: state, output, prompt
+  POST /api/git/commit      {path, message} commits all changes of the repository of path
+  POST /api/git/run         {path, action: import | export} starts gitsync's import into / export
+                            from Moodle (refused with uncommitted changes or while a run is going)
+  POST /api/git/answer      {go_on} answers the run's "Abort? y/n" question; /api/git/stop stops it
   POST /api/q/qtest         {path, index, rev, op: add | replace | delete | describe, testcase?,
                             description?, inputs?, expected?} STACK question tests (<qtest>); eval
                             returns the tests with the values of their inputs ("qtests")
@@ -108,6 +124,7 @@ import argparse
 import os
 import subprocess
 import hashlib
+import html
 import json
 import mimetypes
 import re
@@ -137,6 +154,7 @@ sys.path.insert(0, str(HERE))
 import scenes_to_maxima  # noqa: E402  (fixture generator, same folder)
 import mtests  # noqa: E402
 import stackapi  # noqa: E402
+import gitsync_wb  # noqa: E402
 import stack_question  # noqa: E402
 import qfile  # noqa: E402
 import rules  # noqa: E402
@@ -188,6 +206,17 @@ class SessionPool:
         self.prepare(maxima, stack)
         return entry
 
+    def drop(self, key, entry):
+        """Takes a session out of the pool and closes it (after a Maxima error of one of its runs), so
+        that the next run of the question starts a new one; a newer session under the key is kept."""
+        with self.lock:
+            if self.sessions.get(key) is entry:
+                del self.sessions[key]
+        try:
+            entry[0].close()
+        except Exception:
+            pass
+
     def prepare(self, maxima, stack=None):
         """Starts the spare in the background, unless there is one for these versions."""
         sig = (maxima or None, stack)
@@ -230,11 +259,24 @@ POOL = SessionPool()
 # (POST /api/q/testrun with a progress token) adds the result of each test as it is done, so that
 # the page colours the matrix while the run goes on
 PROGRESS = {"busy": False, "phase": "", "since": 0.0, "token": None, "results": []}
+# tokens of test runs the page has stopped (button "Stop", POST /api/q/cancel)
+CANCELLED = set()
 
 
 def progress_start_tests(token):
     """A test run begins: its results so far are none; token: the page's id of the run."""
     PROGRESS.update(token=token, results=[])
+    CANCELLED.discard(token)
+
+
+def cancel_run(token):
+    """The page stops the test run with this token: it ends before its next test."""
+    if token:
+        CANCELLED.add(token)
+
+
+def run_cancelled(token):
+    return bool(token) and token in CANCELLED
 
 
 def progress_add_test(seed, testcase, check, error):
@@ -256,6 +298,71 @@ def progress_reply(query):
         res = list(PROGRESS["results"])
         out.update(results=res[after:], count=len(res))
     return out
+
+
+def api_includes(q, src, cfg):
+    """The meclib includes of a question for the STACK API, following the source selector (local
+    working copy: the includes container of the API)."""
+    def include(m):
+        path = m.group(2)
+        if src == "local" and path.startswith("Maxima/"):
+            return stackapi.INCLUDE_BASE + path[len("Maxima/"):]
+        if src in cfg["branches"]:
+            return "https://raw.githubusercontent.com/mkraska/meclib/%s/%s" % (cfg["branches"][src], path)
+        return m.group(0)
+    return re.sub(r"https://raw\.githubusercontent\.com/mkraska/meclib/([^/\s\"]+)/([^\s\"<]+)", include, q)
+
+
+def plain_text(html):
+    """A message of STACK as plain text (tags such as its warning icon left out)."""
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]*>", "", html or "")).strip()
+
+
+def stack_test_question(q, seed, testcases, src, cfg, strip_lang=False):
+    """The question (XML of one <question>) for the STACK API's /test route: the seed as its only
+    deployed variant, only the question tests with these testcases (None: all), includes as in
+    api_includes(). strip_lang: without the [[lang]] markers (their contents stay), for a question
+    whose language warning makes the API refuse the tests (Moodle's bulk test only reports it)."""
+    if strip_lang:
+        q = re.sub(r"\[\[\s*/?\s*lang\b[^\]]*\]\]", "", q)
+        # Moodle's multilang spans (<span class="multilang" lang="de">) name a language too: STACK's
+        # check (stack_multilang::languages_used) finds it there; without lang attribute it is a plain
+        # span (in the XML its < is &lt; or inside CDATA, both are covered)
+        q = re.sub(r"(?:<|&lt;)span\b.*?(?:>|&gt;)", lambda m: re.sub(r'\s+lang=(?:"|&quot;)[A-Za-z0-9_-]+(?:"|&quot;)', "",
+                   m.group(0)) if "multilang" in m.group(0) else m.group(0), q, flags=re.S)
+    q = re.sub(r"[ \t]*<deployedseed>\s*\d+\s*</deployedseed>\r?\n?", "", q)
+    q = q.replace("</question>", "<deployedseed>%d</deployedseed>\n</question>" % seed)
+    if testcases is not None:
+        keep = {str(t) for t in testcases}
+
+        def qtest(m):
+            tc = re.search(r"<testcase>\s*(\d+)\s*</testcase>", m.group(0))
+            return m.group(0) if tc and tc.group(1) in keep else ""
+        q = re.sub(r"[ \t]*<qtest>.*?</qtest>\r?\n?", qtest, q, flags=re.S)
+    return api_includes(q, src, cfg)
+
+
+def stack_test_outcomes(r, seed):
+    """The reply of the STACK API's /test route for one seed: {testcase: {pass, reason}}; raises
+    RuntimeError with STACK's message if the question or the variant could not be tested."""
+    if r.get("isupgradeerror") or ("results" not in r and (r.get("message") or r.get("error"))):
+        raise RuntimeError(plain_text(r.get("messages") or r.get("message") or r.get("error")) or "STACK could not test the question")
+    res = (r.get("results") or {})
+    one = res.get(str(seed)) if isinstance(res, dict) else None
+    if one is None and isinstance(res, dict):
+        one = res.get("noseed")
+    if not one or one.get("outcomes") is None:
+        raise RuntimeError(plain_text((one or {}).get("messages") or r.get("messages")) or "no results from STACK for variant %d" % seed)
+    return {str(tc): {"pass": bool(o.get("passed")), "reason": o.get("reason") or ""}
+            for tc, o in one["outcomes"].items()}
+
+
+def survey_seeds(start, end, deployed):
+    """Seeds of a survey of variants: start (default 1) .. end, at most 500, and the deployed seeds
+    outside that range."""
+    start = max(1, int(start or 1))
+    end = min(max(start, int(end or 10)), start + 499)
+    return list(range(start, end + 1)) + [s for s in deployed if not start <= s <= end]
 
 
 def set_phase(phase):
@@ -633,6 +740,73 @@ def regenerate_fixtures():
     return problems
 
 
+# ---------------------------------------------------------------------- test status (Tests column)
+# The results of the question tests per variant and engine (m: Maxima, a: STACK API), kept across
+# question changes and restarts of the workbench in .cache/test_status.json: per file and question
+# name, per test its results {seed: passed} and the fingerprint of the approval
+# (rules.test_fingerprint). When the fingerprint changes, the results are not current: the page
+# then ignores them as it ignores a stale approval (setting "approval lapses when the question
+# changes"); a run of the new version starts the test's results over.
+TESTSTATUS_FILE = CACHE / "test_status.json"
+TESTSTATUS_LOCK = threading.Lock()
+_teststatus = None
+
+
+def _teststatus_data():
+    global _teststatus
+    if _teststatus is None:
+        try:
+            _teststatus = json.loads(TESTSTATUS_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            _teststatus = {}
+    return _teststatus
+
+
+def _teststatus_key(target, block):
+    m = re.search(r"<name>\s*<text>(.*?)</text>", block, re.S)
+    return "%s::%s" % (target, (m.group(1).strip() if m else ""))
+
+
+def test_status_load(target, block):
+    """{testcase: {m: {seed: passed}, a: {...}, current, date}} of the tests that still exist."""
+    with TESTSTATUS_LOCK:
+        entry = _teststatus_data().get(_teststatus_key(target, block), {})
+        out = {}
+        for tc, st in entry.items():
+            fp = rules.test_fingerprint(block, tc)
+            if fp is not None:
+                out[tc] = {"m": dict(st.get("m") or {}), "a": dict(st.get("a") or {}),
+                           "current": fp == st.get("fp"), "date": st.get("date", "")}
+        return out
+
+
+def test_status_save(target, block, results):
+    """Stores the results of a run, {testcase: {m: {seed: passed}, a: {...}}}: they replace the
+    stored ones of the same cells; a test whose fingerprint changed starts over."""
+    with TESTSTATUS_LOCK:
+        data = _teststatus_data()
+        key = _teststatus_key(target, block)
+        entry = data.setdefault(key, {})
+        for tc, res in (results or {}).items():
+            tc = str(tc)
+            fp = rules.test_fingerprint(block, tc)
+            if fp is None:
+                continue
+            st = entry.get(tc)
+            if not st or st.get("fp") != fp:
+                st = entry[tc] = {"fp": fp, "m": {}, "a": {}}
+            for eng in ("m", "a"):
+                for seed, passed in (res.get(eng) or {}).items():
+                    st[eng][str(seed)] = bool(passed)
+            st["date"] = time.strftime("%Y-%m-%d %H:%M")
+        for tc in [t for t in entry if rules.test_fingerprint(block, t) is None]:
+            del entry[tc]                       # deleted tests
+        if not entry:
+            data.pop(key, None)
+        TESTSTATUS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        TESTSTATUS_FILE.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
+
+
 # ---------------------------------------------------------------------- review states (folder tree)
 # Per file the worst review state of its STACK questions (rules.review_state: findings per level
 # without fix previews, and what the saved tests leave to do), for colouring the folder tree.
@@ -735,6 +909,10 @@ class Handler(SimpleHTTPRequestHandler):
         query = urllib.parse.parse_qs(parsed.query)
         if parsed.path == "/api/q/progress":
             return self.send_json(progress_reply(query))
+        if parsed.path == "/api/git/status":
+            return self.send_json(self.git_status(query.get("path", [""])[0]))
+        if parsed.path == "/api/git/job":
+            return self.send_json(gitsync_wb.job_view())
         if parsed.path == "/api/config":
             cfg = load_config()
             cfg["local_branch"] = git_branch()
@@ -763,7 +941,7 @@ class Handler(SimpleHTTPRequestHandler):
         if parsed.path == "/api/usage":
             return self.send_json(scene_usage())
         if parsed.path == "/api/stackapi/status":
-            return self.send_json(stackapi.status())
+            return self.send_json(stackapi.status(current_stack()))
         if parsed.path == "/api/mtests":
             return self.send_json(mtests.listing(MAXIMA_TESTS))
         if parsed.path == "/api/mtests/tex":
@@ -819,9 +997,59 @@ class Handler(SimpleHTTPRequestHandler):
             if path.is_dir():
                 files = sorted(str(p.relative_to(path)).replace("\\", "/") for p in path.rglob("*.xml")
                                if not any(part.startswith(".") for part in p.relative_to(path).parts))
+            gitstate = {}
+            if path.is_dir():
+                try:
+                    gitstate = gitsync_wb.file_states(path)
+                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                    gitstate = {}
             folders.append({"path": str(path.resolve() if path.exists() else path), "source": source,
-                            "exists": path.is_dir(), "files": files})
+                            "exists": path.is_dir(), "files": files, "gitstate": gitstate})
         return {"folders": folders, "recent": STATE.data["recent"]}
+
+    # ---------------------------------------------------------------- gitsync (gitsync_wb.py)
+    def git_repo(self, path):
+        """The gitsync repository of a question file in one of the question folders, or None."""
+        target = allowed_path(load_config(), path)
+        return gitsync_wb.find_repo(target)
+
+    def git_status(self, path):
+        """GET /api/git/status?path=<question file>: {repo: null} or the repository with the state of
+        its questions (gitsync_wb.repo_info) and the file's own entry (current)."""
+        try:
+            repo = self.git_repo(path)
+            if not repo:
+                return {"repo": None}
+            info = gitsync_wb.repo_info(repo)
+            rel = Path(path).resolve().relative_to(repo.resolve()).as_posix()
+            info["current"] = next((q for q in info["questions"] if q["path"] == rel), None)
+            return info
+        except (ValueError, OSError, RuntimeError, subprocess.SubprocessError, IndexError) as err:
+            return {"repo": None, "error": str(err)}
+
+    def git_post(self, path):
+        """POST /api/git/commit {path, message}, /api/git/run {path, action: import|export},
+        /api/git/answer {go_on: true|false}, /api/git/stop."""
+        req = json.loads(self.read_body() or "{}")
+        try:
+            if path == "/api/git/answer":
+                ok = gitsync_wb.JOB.answer(bool(req.get("go_on"))) if gitsync_wb.JOB else False
+                return self.send_json(dict(gitsync_wb.job_view(), answered=ok))
+            if path == "/api/git/stop":
+                if gitsync_wb.JOB and gitsync_wb.JOB.state in ("running", "prompt"):
+                    gitsync_wb.JOB.stop()
+                return self.send_json(gitsync_wb.job_view())
+            repo = self.git_repo(req.get("path", ""))
+            if not repo:
+                return self.send_json({"error": "not in a gitsync repository"}, 400)
+            if path == "/api/git/commit":
+                out = gitsync_wb.commit(repo, req.get("message", ""))
+                return self.send_json({"output": out, "status": gitsync_wb.repo_info(repo)})
+            if path == "/api/git/run":
+                return self.send_json(gitsync_wb.start(load_config(), repo, req.get("action", "")))
+            return self.send_json({"error": "unknown"}, 404)
+        except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as err:
+            return self.send_json({"error": str(err)}, 400)
 
     def mtests_run(self):
         """POST /api/mtests/run: one Maxima test file, run case by case (mtests.run_code)."""
@@ -848,8 +1076,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json({"error": str(err)}, 500)
 
     def variants(self, cfg, req):
-        """POST /api/q/variants {path, index, src, count[, seeds]}: the question note (and errors) of
-        the variants with seeds 1 .. count and of the deployed seeds (or only those in seeds), one Maxima run per seed in the
+        """POST /api/q/variants {path, index, src, count[, start][, seeds]}: the question note (and errors) of
+        the variants with seeds start (default 1) .. count and of the deployed seeds (or only those in seeds), one Maxima run per seed in the
         question's session (the page shows the progress)."""
         target = allowed_path(cfg, req["path"])
         text, _ = qfile.read_file(target)
@@ -857,20 +1085,23 @@ class Handler(SimpleHTTPRequestHandler):
         qel = stack_question.question_element(text, index)
         data = stack_question.question_data(qel)
         deployed = [int(s) for s in data["seeds"] if re.match(r"^-?\d+$", s.strip())]
-        count = max(1, min(int(req.get("count") or 10), 500))
-        seeds = list(range(1, count + 1)) + [s for s in deployed if not 1 <= s <= count]
+        seeds = survey_seeds(req.get("start"), req.get("count"), deployed)
         if req.get("seeds") is not None:      # only these (e.g. the deployed ones)
             seeds = [int(x) for x in req["seeds"]]
         PROGRESS.update(busy=True, since=time.time(), phase="Maxima session: starting Maxima and loading STACK's library")
-        out = []
+        out, key, entry = [], "%s:%d:%s" % (target, index, src), None
         try:
-            entry = POOL.get("%s:%d:%s" % (target, index, src), current_maxima(cfg), current_stack())
+            entry = POOL.get(key, current_maxima(cfg), current_stack())
             resolver = stack_question.IncludeResolver(src, cfg["branches"], fetch)
             for k, seed in enumerate(seeds):
                 set_phase("variant %d of %d (seed %d)" % (k + 1, len(seeds), seed))
                 v, names = stack_question.variant(entry[0], data, seed, resolver, entry[2], load_includes=None)
                 entry[2] = names
                 out.append(v)
+        except MaximaError:
+            if entry is not None:
+                POOL.drop(key, entry)
+            raise
         finally:
             PROGRESS["busy"] = False
         return {"variants": out, "deployed": deployed, "random": stack_question.is_random(data),
@@ -882,7 +1113,8 @@ class Handler(SimpleHTTPRequestHandler):
         the question variables, then one short run per test (stack_question.run_tests). The
         includes are loaded once per session (stack_question.include_plan). progress: a token of
         the page; GET /api/q/progress with it gives the results of the tests done so far.
-        -> {runs: [{seed, error, tests: {testcase: check}}], seconds}"""
+        A stopped run (POST /api/q/cancel with the token) ends before its next test.
+        -> {runs: [{seed, error, tests: {testcase: check}}], seconds, cancelled}"""
         target = allowed_path(cfg, req["path"])
         text, _ = qfile.read_file(target)
         index, src = int(req["index"]), req.get("src", "local")
@@ -891,20 +1123,133 @@ class Handler(SimpleHTTPRequestHandler):
         testcases = req.get("testcases")
         t0 = time.time()
         PROGRESS.update(busy=True, since=t0, phase="Maxima session: starting Maxima and loading STACK's library")
-        progress_start_tests(req.get("progress"))
-        out = []
+        token = req.get("progress")
+        progress_start_tests(token)
+        out, cancelled = [], False
+        key, entry = "%s:%d:%s" % (target, index, src), None
         try:
-            entry = POOL.get("%s:%d:%s" % (target, index, src), current_maxima(cfg), current_stack())
+            entry = POOL.get(key, current_maxima(cfg), current_stack())
             resolver = stack_question.IncludeResolver(src, cfg["branches"], fetch)
             for k, seed in enumerate(seeds):
+                if run_cancelled(token):
+                    cancelled = True
+                    break
                 set_phase("tests on variant %d (%d of %d)" % (seed, k + 1, len(seeds)))
                 r, names = stack_question.run_tests(entry[0], data, seed, resolver, entry[2], testcases,
-                                                    lambda tc, chk, err, s=seed: progress_add_test(s, tc, chk, err))
+                                                    lambda tc, chk, err, s=seed: progress_add_test(s, tc, chk, err),
+                                                    lambda: run_cancelled(token))
                 entry[2] = names
                 out.append(r)
+                if r.get("cancelled"):
+                    cancelled = True
+                    break
+        except MaximaError:
+            if entry is not None:
+                POOL.drop(key, entry)
+            raise
         finally:
             PROGRESS["busy"] = False
-        return {"runs": out, "seconds": round(time.time() - t0, 2)}
+            CANCELLED.discard(token)
+        return {"runs": out, "seconds": round(time.time() - t0, 2), "cancelled": cancelled}
+
+    def stack_test(self, cfg, req):
+        """POST /api/q/stacktest {path, index, seed, src, lang, testcases}: the question tests (default
+        all) run by STACK itself on the variant with this seed (STACK API's /test route, as the
+        question tests in Moodle: test inputs evaluated with that variant's question variables).
+        -> {seed, tests: {testcase: {pass, reason}}, seconds, api} or {error}"""
+        target = allowed_path(cfg, req["path"])
+        text, _ = qfile.read_file(target)
+        a, b, _ = qfile.question_span(text, int(req["index"]))
+        seed = int(req.get("seed", 1))
+        PROGRESS.update(busy=True, since=time.time(), phase="STACK API: starting the containers (Docker; switching to the STACK version of the header if needed)")
+        try:
+            info = stackapi.up(version=current_stack())
+            for strip in (False, True):
+                q = stack_test_question(text[a:b], seed, req.get("testcases"), req.get("src", "local"), cfg, strip_lang=strip)
+                xml = '<?xml version="1.0" encoding="UTF-8"?>\n<quiz>\n' + q + '\n</quiz>\n'
+                set_phase("STACK API: STACK compiles the question and runs the tests on variant %d" % seed)
+                secs, r = stackapi.call("test", {"questionDefinition": xml, "seed": seed, "lang": req.get("lang") or "de"})
+                # warnings of the question (validate_for_bulk) stop the API's tests, not Moodle's bulk test.
+                # meclib questions always have one: the empty [[lang]] blocks in the question text (needed,
+                # or the feedback is in English) and feedback texts without them. The tests run again
+                # without the [[lang]] markers; a warning that remains is another one and is reported.
+                if r.get("isupgradeerror") and not strip and "[[lang" in text[a:b]:
+                    continue
+                break
+            if r.get("isupgradeerror"):
+                raise RuntimeError("STACK's warnings stop the tests of the API (Moodle's bulk test only reports them): " +
+                                   (plain_text(r.get("messages")) or "?"))
+            return {"seed": seed, "tests": stack_test_outcomes(r, seed), "seconds": secs, "api": info.get("settings")}
+        except (RuntimeError, OSError, subprocess.SubprocessError) as err:
+            return {"error": str(err)}
+        finally:
+            PROGRESS["busy"] = False
+
+    def stack_check(self, cfg, req):
+        """POST /api/q/stackcheck {path, index, seed, src, lang, answers, inputs}: Check of the preview
+        in STACK itself (STACK API in Docker): the answers as typed (keys as STACK's form fields, see
+        stackAnswers() of the page) graded by the route grade on the variant with this seed, and the
+        validation of each input in inputs by the route validate (one call per input; inputs that
+        are bound to a graphic left out by the page). The question goes as in stack_grade().
+        -> {seconds, isgradable, score, weights, prts: {name: {score, penalty, notes, errors, feedback,
+        answered}}, specificfeedback, validation: {input: html}, iframes, viframes: {input: iframes},
+        base, api} or {error}
+        feedback, specificfeedback and validation are STACK's HTML (plots as URLs of the API);
+        iframes (grade) and viframes (validate, per input): STACK's [[jsxgraph]] frames [id, html,
+        holder id, title, scrolling, evil]; the page puts them into their holders with base as base
+        URL (each API call numbers its holders from 0 again)."""
+        target = allowed_path(cfg, req["path"])
+        text, _ = qfile.read_file(target)
+        a, b, _ = qfile.question_span(text, int(req["index"]))
+        q = text[a:b]
+        seed = int(req.get("seed", 1))
+        if not re.search(r"<deployedseed>\s*%d\s*</deployedseed>" % seed, q):
+            q = q.replace("</question>", "<deployedseed>%d</deployedseed></question>" % seed)
+        q = api_includes(q, req.get("src", "local"), cfg)
+        xml = '<?xml version="1.0" encoding="UTF-8"?>\n<quiz>\n' + q + '\n</quiz>\n'
+        lang = req.get("lang") or "de"
+        answers = req.get("answers") or {}
+        base = stackapi.URL.rstrip("/") + "/"
+        t0 = time.time()
+        PROGRESS.update(busy=True, since=t0, phase="STACK API: starting the containers (Docker; switching to the STACK version of the header if needed)")
+        try:
+            info = stackapi.up(version=current_stack())
+            set_phase("STACK API: STACK compiles the question and grades the answers (variant %d)" % seed)
+            _secs, r = stackapi.call("grade", {"questionDefinition": xml, "seed": seed, "answers": answers, "lang": lang})
+            if "isgradable" not in r:
+                return {"error": "STACK: " + plain_text(r.get("message") or r.get("error") or json.dumps(r)[:500])}
+
+            def plots(html, assets):
+                for name, file in (assets or {}).items():
+                    html = (html or "").replace('"%s"' % name, '"%splot.php/%s"' % (base, file))
+                return html or ""
+            assets = r.get("gradingassets") or {}
+            out = {"isgradable": r.get("isgradable"), "score": r.get("score"), "prts": {},
+                   "weights": r.get("scoreweights") or {}, "iframes": r.get("iframes") or [], "viframes": {},
+                   "specificfeedback": plots(r.get("specificfeedback"), assets), "validation": {},
+                   "summary": r.get("responsesummary", ""), "base": base, "api": info.get("settings")}
+            feedback = r.get("prts") or {}
+            for name, p in (r.get("prtresults") or {}).items():
+                out["prts"][name] = {"score": p.get("score"), "penalty": p.get("penalty"),
+                                     "notes": p.get("answernotes") or [], "errors": p.get("errors") or [],
+                                     "feedback": plots(feedback.get(name), assets),
+                                     "answered": name in feedback}
+            for k, name in enumerate(req.get("inputs") or []):
+                set_phase("STACK API: validation of input %s (%d of %d)" % (name, k + 1, len(req.get("inputs") or [])))
+                _s, v = stackapi.call("validate", {"questionDefinition": xml, "seed": seed, "answers": answers,
+                                                   "inputName": name, "lang": lang})
+                if "validation" in v:
+                    out["validation"][name] = v.get("validation") or ""
+                    out["viframes"][name] = v.get("iframes") or []
+                else:
+                    out["validation"][name] = '<span class="val-bad">%s</span>' % html.escape(
+                        "STACK: " + plain_text(v.get("message") or v.get("error") or "?"))
+            out["seconds"] = round(time.time() - t0, 2)
+            return out
+        except (RuntimeError, OSError, subprocess.SubprocessError) as err:
+            return {"error": str(err)}
+        finally:
+            PROGRESS["busy"] = False
 
     def stack_grade(self, cfg, req):
         """POST /api/q/stackgrade {path, index, seed, src, lang, runs: [{testcase, answers}]}: the
@@ -920,19 +1265,10 @@ class Handler(SimpleHTTPRequestHandler):
         seed = int(req.get("seed", 1))
         if not re.search(r"<deployedseed>\s*%d\s*</deployedseed>" % seed, q):
             q = q.replace("</question>", "<deployedseed>%d</deployedseed></question>" % seed)
-        src = req.get("src", "local")
-
-        def include(m):
-            branch, path = m.group(1), m.group(2)
-            if src == "local" and path.startswith("Maxima/"):
-                return stackapi.INCLUDE_BASE + path[len("Maxima/"):]
-            if src in cfg["branches"]:
-                return "https://raw.githubusercontent.com/mkraska/meclib/%s/%s" % (cfg["branches"][src], path)
-            return m.group(0)
-        q = re.sub(r"https://raw\.githubusercontent\.com/mkraska/meclib/([^/\s\"]+)/([^\s\"<]+)", include, q)
+        q = api_includes(q, req.get("src", "local"), cfg)
         xml = '<?xml version="1.0" encoding="UTF-8"?>\n<quiz>\n' + q + '\n</quiz>\n'
         try:
-            info = stackapi.up()
+            info = stackapi.up(version=current_stack())
         except (RuntimeError, OSError, subprocess.SubprocessError) as err:
             return {"error": str(err)}
         out = []
@@ -941,9 +1277,12 @@ class Handler(SimpleHTTPRequestHandler):
                                              "lang": req.get("lang") or "de"})
             res = {"testcase": run.get("testcase"), "seconds": secs}
             if "prtresults" in r:
+                # no PRT evaluated (all its inputs invalid): PHP's empty array comes as [] - the request
+                # used to end without an answer there
+                prs = r["prtresults"] if isinstance(r["prtresults"], dict) else {}
                 res["prts"] = {name: {"score": p.get("score"), "penalty": p.get("penalty"),
                                       "notes": p.get("answernotes") or [], "errors": p.get("errors") or []}
-                               for name, p in r["prtresults"].items()}
+                               for name, p in prs.items()}
                 res["summary"] = r.get("responsesummary", "")
             else:
                 res["error"] = r.get("message") or r.get("error") or json.dumps(r)[:500]
@@ -1011,8 +1350,9 @@ class Handler(SimpleHTTPRequestHandler):
                 qel = stack_question.question_element(text, index)
                 data = stack_question.question_data(qel)
                 PROGRESS.update(busy=True, since=time.time(), phase="Maxima session: starting Maxima and loading STACK's library")
+                key, entry = "%s:%d:%s" % (target, index, src), None
                 try:
-                    entry = POOL.get("%s:%d:%s" % (target, index, src), current_maxima(cfg), current_stack())
+                    entry = POOL.get(key, current_maxima(cfg), current_stack())
                     first = not entry[0].used
                     evaluating = "evaluating with Maxima" + (" (first run in this session, may take longer)" if first else "")
 
@@ -1027,6 +1367,10 @@ class Handler(SimpleHTTPRequestHandler):
                     set_phase(evaluating)
                     result = stack_question.evaluate(entry[0], data, int(req.get("seed", 1)), resolver, entry[2], answers,
                                                      req.get("test_exprs") if answers is not None else None)
+                except MaximaError as err:
+                    if entry is not None:       # a session that failed is not used again
+                        POOL.drop(key, entry)
+                    raise MaximaError("%s (the question gets a new Maxima session on the next run)" % err)
                 finally:
                     PROGRESS["busy"] = False
                 result["offline"] = resolver.offline
@@ -1185,8 +1529,19 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(self.variants(cfg, req))
             if path == "/api/q/testrun":
                 return self.send_json(self.test_run(cfg, req))
+            if path == "/api/q/stackcheck":
+                return self.send_json(self.stack_check(cfg, req))
             if path == "/api/q/stackgrade":
                 return self.send_json(self.stack_grade(cfg, req))
+            if path == "/api/q/stacktest":
+                return self.send_json(self.stack_test(cfg, req))
+            if path in ("/api/q/teststatus", "/api/q/teststatus/save"):
+                target = allowed_path(cfg, req["path"])
+                text, _ = qfile.read_file(target)
+                a, b, _ = qfile.question_span(text, int(req["index"]))
+                if path.endswith("/save"):
+                    test_status_save(target, text[a:b], req.get("results") or {})
+                return self.send_json({"tests": test_status_load(target, text[a:b])})
             if path == "/api/q/duplicate":
                 target = allowed_path(cfg, req["path"])
                 text, rev = qfile.read_file(target)
@@ -1317,6 +1672,12 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({"error": "no folder dialog available (%s) - type or paste the path instead" % err}, 400)
         if parsed.path == "/api/mtests/run":
             return self.mtests_run()
+        if parsed.path.startswith("/api/git/"):
+            return self.git_post(parsed.path)
+        if parsed.path == "/api/q/cancel":
+            # not in question_post: answered at once, while the test run goes on in another thread
+            cancel_run(json.loads(self.read_body() or "{}").get("token"))
+            return self.send_json({"ok": True})
         if parsed.path == "/api/maxima":
             req = json.loads(self.read_body() or "{}")
             path = req.get("path", "")

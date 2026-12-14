@@ -513,6 +513,57 @@ class TestsNone(unittest.TestCase):
 
 
 
+class TestsEmpty(unittest.TestCase):
+    """tests.empty: a test without inputs (TM1 11 03, test 1 with nothing at all, 2026-11-27); the fix
+    replaces it by test "TAns" (same number), as tests.none adds one."""
+
+    EMPTY = "<qtest><testcase>1</testcase><description></description></qtest>\n"
+    EXPECT = ("<qtest><testcase>2</testcase><testinput><name>ans1</name><value></value></testinput>"
+              "<expected><name>prt1</name><expectedscore>0</expectedscore><expectedpenalty>0</expectedpenalty>"
+              "<expectedanswernote>NULL</expectedanswernote></expected></qtest>\n")
+
+    def find(self, q):
+        return [f for f in rules.findings(block(q)) if f["rule"] == "tests.empty"]
+
+    def test_nothing_replaced_by_tans(self):
+        q = question("ta: x;", algebraic_input(hint="x"), prt_ab("prt1", "ans1") + self.EMPTY)
+        f, = self.find(q)
+        self.assertEqual((f["level"], f["target"]), ("recommended", "test 1"))
+        t = rules.qfile.qtests(f["fix"](block(q)))
+        self.assertEqual([(x["testcase"], x["description"], x["inputs"], x["expected"]) for x in t],
+                         [(1, "TAns", {"ans1": "ta"}, {})])
+        self.assertEqual(self.find(f["fix"](block(q))), [])
+
+    def test_second_empty_deleted(self):
+        two = self.EMPTY + self.EMPTY.replace("<testcase>1<", "<testcase>2<")
+        q = question("ta: x;", algebraic_input(hint="x"), prt_ab("prt1", "ans1") + two)
+        f1, f2 = self.find(q)
+        q2 = f2["fix"](f1["fix"](block(q)))
+        self.assertEqual([(x["testcase"], x["description"]) for x in rules.qfile.qtests(q2)], [(1, "TAns")])
+        tans = "<qtest><testcase>3</testcase><testinput><name>ans1</name><value> ta </value></testinput></qtest>\n"
+        q = question("ta: x;", algebraic_input(hint="x"), prt_ab("prt1", "ans1") + self.EMPTY + tans)
+        f, = self.find(q)
+        self.assertEqual([x["testcase"] for x in rules.qfile.qtests(f["fix"](block(q)))], [3])
+
+    def test_empty_answer_with_expected(self):
+        q = question("ta: x;", algebraic_input(hint="x"), prt_ab("prt1", "ans1") + self.EXPECT)
+        f, = self.find(q)
+        self.assertEqual((f["level"], f["target"]), ("hint", "test 2"))
+        self.assertEqual(rules.qfile.qtests(f["fix"](block(q)))[0]["description"], "TAns")
+
+    def test_graphic_initial_state_fine(self):
+        text = '<p>[[jsxgraph input-ref-ans1="ans1Ref"]] [[/jsxgraph]] [[input:ans1]] [[validation:ans1]]</p>'
+        q = question("ta: x;", algebraic_input(hint="x"), prt_ab("prt1", "ans1") + self.EXPECT, text=text)
+        self.assertEqual(self.find(q), [])
+        q = question("ta: x;", algebraic_input(hint="x"), prt_ab("prt1", "ans1") + self.EMPTY, text=text)
+        f, = self.find(q)                          # tests nothing: still reported, no model answers to take over
+        self.assertIsNone(f["fix"])
+
+    def test_normal_test_untouched(self):
+        qt = "<qtest><testcase>1</testcase><testinput><name>ans1</name><value>ta</value></testinput></qtest>\n"
+        self.assertEqual(self.find(question("ta: x;", algebraic_input(hint="x"), prt_ab("prt1", "ans1") + qt)), [])
+
+
 class TestsGraphicInputEmpty(unittest.TestCase):
     """tests.graphic-input-empty: a test whose graphic input is [] (TM1 09 T03, 2026-11-13)."""
 
@@ -631,5 +682,286 @@ class UnitName(unittest.TestCase):
         self.assertNotIn("qv.unit-name[g]", {x["key"] for x in rules.findings(new)})
 
 
+class AllowWords(unittest.TestCase):
+    """inputs.allowwords: STACK lets students type only names of at most two characters, names
+    ending in a digit, names STACK knows (e.g. Delta, omega) and the input's allowed words; a
+    name with underscores is checked part by part (Delta_p is fine). A model answer with Fhat was
+    invalid in Moodle ("Forbidden variable or constant: Fhat", TM3 08 07, 2026-11-17)."""
+
+    def fixed(self, q, target="ans1"):
+        f = next(f for f in rules.findings(block(q)) if f["key"] == "inputs.allowwords[%s]" % target)
+        return f["fix"](block(q))
+
+    def inp(self, name="ans1", tans="w", allow=""):
+        return ("<input><name>%s</name><type>algebraic</type><tans>%s</tans>"
+                "<allowwords>%s</allowwords></input>\n" % (name, tans, allow))
+
+    def test_fhat(self):
+        q = question("w: 2*Fhat/(m*a);", self.inp())
+        self.assertIn("inputs.allowwords[ans1]", keys(q))
+        new = self.fixed(q)
+        self.assertIn("<allowwords>Fhat</allowwords>", new)
+        self.assertNotIn("inputs.allowwords[ans1]", {f["key"] for f in rules.findings(new)})
+
+    def test_already_allowed(self):
+        self.assertNotIn("inputs.allowwords[ans1]", keys(question("w: 2*Fhat/(m*a);", self.inp(allow="Fhat"))))
+
+    def test_added_to_existing(self):
+        new = self.fixed(question("w: Fhat*xddot;", self.inp(allow="abc")))
+        self.assertIn("<allowwords>abc, Fhat, xddot</allowwords>", new)
+
+    def test_short_known_and_underscore(self):
+        for qv in ["w: Delta_p/m;", "w: omega*t;", "w: F_Ax*v12;", "w: %pi*sqrt(x);", "w: F1a2;", "w: x_1*m;"]:
+            self.assertNotIn("inputs.allowwords[ans1]", keys(question(qv, self.inp())), qv)
+
+    def test_accent_parts(self):
+        """STACK checks phi_dot part by part: dot is not a name students may type"""
+        for qv in ["w: phi_dot*m;", "w: phiddot*Theta;", "w: Ahat_x;"]:
+            self.assertIn("inputs.allowwords[ans1]", keys(question(qv, self.inp())), qv)
+
+    def test_intermediate_and_locals(self):
+        """assigned names and local names (block, lambda, function parameters) are not typed"""
+        q = question("kk: 3;\nf(xx) := xx^2;\nw: block([tmp], tmp: kk*Fhat, f(tmp));", self.inp())
+        msg = next(f["message"] for f in rules.findings(block(q)) if f["key"] == "inputs.allowwords[ans1]")
+        self.assertIn("Fhat", msg)
+        for n in ("kk", "tmp", "xx"):
+            self.assertNotIn(n, msg)
+
+    def test_undefined_model_answer(self):
+        """a model answer that is no question variable (typo GGX for GGx) is not this rule's matter"""
+        self.assertNotIn("inputs.allowwords[ans1]", keys(question("GGx: F1+F2;", self.inp(tans="GGX"))))
+
+    def test_function_calls_not_counted(self):
+        self.assertNotIn("inputs.allowwords[ans1]", keys(question("w: significantfigures(m*a, 3);", self.inp())))
+
+    def test_names_of_graphic(self):
+        """the names input of a graphic gets the names of its forces and moments"""
+        text = ('<p>[[jsxgraph input-ref-objects="stateRef" input-ref-names="fbd_names"]]x[[/jsxgraph]]</p>'
+                '<p hidden>[[input:objects]] [[input:names]]</p>')
+        inps = ("<input><name>names</name><type>algebraic</type><tans>[]</tans><allowwords></allowwords></input>\n"
+                "<input><name>objects</name><type>string</type><tans>\"\"</tans></input>\n")
+        q = question('initdata: [["force", "Fhat", [0, 0], [1, 0]], ["moment", "M_A", [0, 0], [1, 0], [0, 1]]];', inps, text=text)
+        self.assertIn("inputs.allowwords[names]", keys(q))
+        self.assertIn("<allowwords>Fhat</allowwords>", self.fixed(q, "names"))
+
+
+class WordLists(unittest.TestCase):
+    """inputs.word-lists (hint): STACK's placeholders such as [[BASIC-ALGEBRA]] in the allowed or forbidden
+    words of an input: their word lists are in STACK's PHP code, the workbench does not check them in
+    answers (2026-11-18)."""
+
+    def inp(self, forbid="", allow=""):
+        return ("<input><name>ans1</name><type>algebraic</type><tans>x</tans><forbidwords>%s</forbidwords>"
+                "<allowwords>%s</allowwords></input>\n" % (forbid, allow))
+
+    def test_placeholder(self):
+        q = question("x: 1;", self.inp(forbid="F, [[BASIC-ALGEBRA]]"))
+        f = next(f for f in rules.findings(block(q)) if f["key"] == "inputs.word-lists[ans1]")
+        self.assertEqual(f["level"], "hint")
+        self.assertIn("[[BASIC-ALGEBRA]]", f["message"])
+
+    def test_plain_words(self):
+        self.assertNotIn("inputs.word-lists[ans1]", keys(question("x: 1;", self.inp(forbid="F, G", allow="Fhat"))))
+
+
+class HtmlAttributes(unittest.TestCase):
+    """text.html-attributes: a quoted attribute value directly followed by the next attribute
+    (TM3 09 03, general feedback: <img alt="" width="330 "class="img-responsive" ...>) - a parse
+    error browsers repair, but Markdown (the workbench preview: marked) shows the tag as text."""
+
+    TAG = '<img alt="" width="330 "class="img-responsive" src="a.png"/>'
+
+    def q(self, text, gfb=None):
+        q = question("ta: x;", algebraic_input(hint="x"), prt_ab("prt1", "ans1"), text=text)
+        if gfb is not None:
+            q = q.replace("</question>", '<generalfeedback format="markdown"><text>%s</text></generalfeedback>\n</question>' % gfb)
+        return q
+
+    def test_cdata_found_and_fixed(self):
+        q = self.q("<p>[[input:ans1]] [[validation:ans1]]</p>" + self.TAG)
+        f = next(f for f in rules.findings(block(q)) if f["rule"] == "text.html-attributes")
+        self.assertEqual(f["level"], "recommended")
+        self.assertIn('width="330 "class=', f["message"])
+        new = f["fix"](block(q))
+        self.assertIn('<img alt="" width="330 " class="img-responsive" src="a.png"/>', new)
+        self.assertNotIn("text.html-attributes", {x["rule"] for x in rules.findings(new)})
+
+    def test_entity_encoded(self):
+        enc = self.TAG.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+        q = self.q("<p>[[input:ans1]] [[validation:ans1]]</p>", gfb="Text " + enc)
+        f = next(f for f in rules.findings(block(q)) if f["rule"] == "text.html-attributes")
+        self.assertIn("general feedback", f["message"])
+        new = f["fix"](block(q))
+        self.assertIn('Text &lt;img alt="" width="330 " class="img-responsive" src="a.png"/&gt;', new)
+
+    def test_correct_tags_and_code_untouched(self):
+        text = ('<p>[[input:ans1]] [[validation:ans1]]</p><img alt="" width="330" class="x"/> <a href=\'u\' title="t">l</a>'
+                '[[jsxgraph width="300px"]] if (a<b && c=="d"x="1") {} [[/jsxgraph]] {@ if a<b then "x"y="2" @}')
+        self.assertNotIn("text.html-attributes", {f["rule"] for f in rules.findings(block(self.q(text)))})
+
+
+class MathSpace(unittest.TestCase):
+    r"""text.math-space: between text and a math region (\( \), \\\( \\\) in Markdown, {@..@} outside
+    math) there must be a space; punctuation, hyphen, brackets and HTML tags are fine."""
+
+    def q(self, text, gfb=None):
+        q = question("ta: x;", algebraic_input(hint="x"), prt_ab("prt1", "ans1"), text="<p>[[input:ans1]] [[validation:ans1]]</p>" + text)
+        if gfb is not None:
+            q = q.replace("</question>", '<generalfeedback format="markdown"><text>%s</text></generalfeedback>\n</question>' % gfb)
+        return q
+
+    def finding(self, q):
+        return next((f for f in rules.findings(block(q)) if f["rule"] == "text.math-space"), None)
+
+    def test_tex_found_and_fixed(self):
+        q = self.q(r"<p>Die Kraft\(F\)wirkt, die Last{@m*g@}auch.</p>")
+        f = self.finding(q)
+        self.assertEqual(f["level"], "recommended")
+        self.assertIn(r"Kraft\(F\)wirkt", f["message"])
+        new = f["fix"](block(q))
+        self.assertIn(r"Die Kraft \(F\) wirkt, die Last {@m*g@} auch.", new)
+        self.assertIsNone(self.finding(new))
+
+    def test_markdown_delimiters(self):
+        q = self.q("", gfb=r"Die Kraft\\\(F\\\) wirkt.")
+        f = self.finding(q)
+        self.assertIn("general feedback", f["message"])
+        self.assertIn(r"Die Kraft \\\(F\\\) wirkt.", f["fix"](block(q)))
+
+    def test_fine(self):
+        text = (r"<p>Die Kraft \(F\). \(x\)-Richtung (\(x\)), <b>\(y\)</b>, \(a={@la@}L\), \(b={@lb@}L\), "
+                r"the \(n\)th, {#a#}b, {@txt@}</p>[[jsxgraph]] var a=1;b\(x\)c [[/jsxgraph]]"
+                r"[[comment]]a\(x\)b[[/comment]]<img alt='\(x\)'/>")
+        self.assertIsNone(self.finding(self.q(text)))
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+def units_input(name, tans):
+    return "<input><name>%s</name><type>units</type><tans>%s</tans><syntaxhint></syntaxhint></input>\n" % (name, tans)
+
+
+def units_prt(name, sans, tans, fb=""):
+    return prt_test(name, [("UnitsRelative", sans, tans, "0.005", fb, "-1")])
+
+
+def test_value(text, tc, iname, value):
+    return text.replace("</question>", "<qtest><testcase>%d</testcase><description>d</description>"
+                        "<testinput><name>%s</name><value>%s</value></testinput></qtest>\n</question>" % (tc, iname, value), 1)
+
+
+class UnitQuantities(unittest.TestCase):
+    """units.double, text.unit-twice (TM1 12 03 Lagerzapfen, 2026-12-07): M0 a product with units
+    (fine as model answer, also for fb_unit), but test input stackunits(M0, N*m) and {@M0@}\\,\\rm{Nm}
+    in the general feedback show the unit twice."""
+    QV = "stack_unit_si_declare(true);\nmu: 0.05;\nM0: float(mu*3)*N*10*mm;\nLE: stackunits(10, mm);"
+
+    def lagerzapfen(self, qv=QV, extra=""):
+        q = question(qv, units_input("S_M", "M0"),
+                     units_prt("M", "S_M", "M0", "{@fb_unit(S_M, M0, 0.005)@}") + extra,
+                     text="<p>[[input:S_M]] [[validation:S_M]] [[feedback:M]]</p>")
+        return test_value(q, 1, "S_M", "stackunits(M0, N*m)")
+
+    def test_findings_and_fixes(self):
+        q = self.lagerzapfen()
+        q = q.replace("<name><text>test</text></name>",
+                      '<name><text>test</text></name><generalfeedback format="html"><text><![CDATA[\\(M={@M0@}\\,\\rm{Nm}\\)]]></text></generalfeedback>', 1)
+        k = keys(q)
+        self.assertIn("units.double[test 1 S_M]", k)
+        self.assertIn("text.unit-twice[generalfeedback]", k)
+        fs = {f["key"]: f for f in rules.findings(block(q))}
+        self.assertFalse(fs["text.unit-twice[generalfeedback]"]["fixable"])
+        new = apply_all(q)
+        self.assertIn("M0: float(mu*3)*N*10*mm;", qvars_of(new))
+        self.assertEqual(rules.qfile.qtests(block(new))[0]["inputs"]["S_M"], "M0")
+        self.assertNotIn("units.double[test 1 S_M]", keys(new))
+
+    def test_stackunits_variable_is_fine(self):
+        q = question("stack_unit_si_declare(true);\nM0: stackunits(3.6, N*mm);", units_input("S_M", "M0"),
+                     units_prt("M", "S_M", "M0"), text="<p>[[input:S_M]] [[validation:S_M]] [[feedback:M]]</p>")
+        self.assertFalse({x for x in keys(q) if x.startswith("units.double")})
+        # ... but stackunits() around it doubles the unit, also in a node's TAns
+        q2 = q.replace("<tans>M0</tans><testoptions>", "<tans>stackunits(M0, N*mm)</tans><testoptions>")
+        self.assertIn("units.double[M node 1]", keys(q2))
+
+    def test_ratio_removes_units(self):
+        q = question("stack_unit_si_declare(true);\nA0: 3*mm;\nAraw: stack_unit_si_to_si_base(A0/mm);",
+                     units_input("S_A", "A0"), units_prt("A", "S_A", "A0"),
+                     text="<p>\\(A={@Araw@}\\,\\mathrm{mm}\\) [[input:S_A]] [[validation:S_A]] [[feedback:A]]</p>")
+        self.assertNotIn("Araw", rules._unit_vars(rules.Q(block(q))))
+        self.assertFalse({x for x in keys(q) if x.startswith("text.unit-twice")})
+
+    def test_unit_name_as_variable_and_stripped_units(self):
+        # m is a question variable here, so m*a is no unit product; stack_units_nums() strips the unit
+        q = question("stack_unit_si_declare(true);\nm: 2;\na: 3;\nF: m*a;\nX: stackunits(5, N);\nx: stack_units_nums(X);",
+                     units_input("S_F", "F"), units_prt("F", "S_F", "F"),
+                     text="<p>[[input:S_F]] [[validation:S_F]] [[feedback:F]]</p>")
+        self.assertFalse({x for x in keys(q) if x.startswith("units.double")})
+        self.assertEqual(rules._unit_vars(rules.Q(block(q))).get("x"), None)
+
+    def test_not_in_units_mode(self):
+        q = question("M0: 3*N*mm;", algebraic_input("ans1", "M0"), prt("A", [("ans1", "stackunits(M0, N)", "", "0")]))
+        self.assertFalse({x for x in keys(q) if x.startswith(("units.double", "text.unit-twice"))})
+
+
+def matrix_input(name, tans, forbidfloat="1"):
+    return ("<input><name>%s</name><type>matrix</type><tans>%s</tans><boxsize>8</boxsize><forbidfloat>%s</forbidfloat>"
+            "<syntaxhint></syntaxhint></input>\n" % (name, tans, forbidfloat))
+
+
+class MatrixFbFloats(unittest.TestCase):
+    """Symbolic matrix inputs get fb_floats_matrix() (2026-12-14, TM1 13 04a): the dialog's template,
+    the conversion of old per-component feedback (matrix.feedback) and the upgrade of
+    txt: fb_vars_matrix(S, T, []) (matrix.fb-floats)."""
+    TEXT = ("<table><tr><td>\\(r_C=\\)</td><td>[[input:S_rC]]</td><td>[[validation:S_rC]]</td></tr></table>"
+            "[[feedback:rC]]")
+
+    def q(self, fv, fb="{@txt@}", forbid="1"):
+        p = prt("rC", [("S_rC", "rC", fb, "1")], fv)
+        return question("rC: matrix([0],[b_1+b_2],[0]);", matrix_input("S_rC", "rC", forbid), p, text=self.TEXT)
+
+    def test_upgrade_fb_vars_matrix(self):
+        q = self.q("txt: fb_vars_matrix(S_rC, rC, []);")
+        self.assertIn("matrix.fb-floats[rC]", keys(q))
+        new = apply_all(q)
+        self.assertIn("[txt, isOK]: fb_floats_matrix(S_rC, rC, 0);", prt_of(new, "rC")["feedbackvariables"])
+        self.assertIn("<forbidfloat>0</forbidfloat>", block(new))
+        self.assertNotIn("matrix.fb-floats[rC]", keys(new))
+
+    def test_upgrade_keeps_labels(self):
+        new = apply_all(self.q("txt: fb_vars_matrix(S_rC, rC, [], ['x_C, 'y_C, 'z_C]);"))
+        self.assertIn("[txt, isOK]: fb_floats_matrix(S_rC, rC, 0, ['x_C, 'y_C, 'z_C]);", prt_of(new, "rC")["feedbackvariables"])
+
+    def test_variable_list_stays(self):
+        self.assertNotIn("matrix.fb-floats[rC]", keys(self.q("txt: fb_vars_matrix(S_rC, rC, [b_1]);")))
+
+    def test_isok_taken_hint(self):
+        f = next(f for f in rules.findings(block(self.q("isOK: true;\ntxt: fb_vars_matrix(S_rC, rC, []);")))
+                 if f["key"] == "matrix.fb-floats[rC]")
+        self.assertEqual((f["level"], f["fixable"]), ("hint", False))
+
+    def apply_one(self, text, key):
+        new, applied = rules.apply(text, 0, [key], [])
+        self.assertEqual(applied, [key])
+        return new
+
+    def test_old_feedback_converted_to_fb_floats_matrix(self):
+        old = "{@fb_vars(S_rC[1,1], rC[1,1])@}<br>{@fb_vars(S_rC[2,1], rC[2,1])@}"
+        new = self.apply_one(self.q("", fb=old), "matrix.feedback[rC]")
+        fv = prt_of(new, "rC")["feedbackvariables"]
+        self.assertIn("[txt, isOK]: fb_floats_matrix(S_rC, rC, 0);", fv)
+        self.assertIn("<forbidfloat>0</forbidfloat>", block(new))
+
+    def test_old_feedback_with_variable_list_keeps_fb_vars_matrix(self):
+        old = "{@fb_vars(S_rC[1,1], rC[1,1], [b_1])@}"
+        fv = prt_of(self.apply_one(self.q("", fb=old), "matrix.feedback[rC]"), "rC")["feedbackvariables"]
+        self.assertIn("txt: fb_vars_matrix(S_rC, rC, [b_1]);", fv)
+
+    def test_dialog_template(self):
+        text = question("rC: matrix([0],[b_1+b_2],[0]);", text="<p>x</p>")
+        new, iname, pname = rules.qfile.add_input(text, 0, "rC", "matrixexpr", "rC", labels="x_C, y_C")
+        b = block(new)
+        self.assertIn("[txt, isOK]: fb_floats_matrix(S_rC, rC, 0, ['x_C, 'y_C]);", prt_of(new, "rC")["feedbackvariables"])
+        self.assertRegex(b, r"(?s)<name>S_rC</name>.*?<forbidfloat>0</forbidfloat>")

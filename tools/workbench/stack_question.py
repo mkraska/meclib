@@ -12,8 +12,8 @@ What is reproduced from STACK 4.13 (moodle-qtype_stack):
   ct2_latex(); [[lang]] blocks are resolved per language like STACK's pick_lang();
 - {#stackfltsep#} gives the question's decimal separator.
 
-Not reproduced: STACK's input validation (insert stars, syntax hints, forbidden words, units
-syntax) - except the rejection of question variable names in answers (question_variable_words) and castext blocks other than the ones listed above (they are left as text).
+Not reproduced: STACK's input validation (insert stars, syntax hints) - except the units input's
+check of number * units (UNITS_CHECK), and except the names STACK rejects in answers (student_word_errors: allowed and forbidden words, question variables, STACK's security list, the two-character rule) and castext blocks other than the ones listed above (they are left as text).
 """
 
 import hashlib
@@ -714,23 +714,87 @@ _PREFIXES = "y z a f p n u m c d da h k M G T P E Z Y".split()
 STACK_UNITS = set(_NONPREFIX_UNITS) | set(_PREFIX_UNITS) | {p + u for u in _PREFIX_UNITS for p in _PREFIXES}
 
 
-def question_variable_words(inp, value, qv_names, units=False):
-    """Names of question variables used as variables in a student's answer: STACK rejects such
-    an answer as invalid ("Forbidden variable or constant"), unless the name is among the
-    input's allowed words (Authoring/Variables, Notes) or - in units mode (a units input or a
-    units answer test in the question) - is a unit name. Function calls are not counted."""
-    if not qv_names:
+def word_list(text):
+    """The words of an input's allowed or forbidden words (comma separated), without STACK's
+    placeholders such as [[BASIC-ALGEBRA]] (their lists are in STACK's PHP code, see
+    rules.r_input_word_lists)."""
+    return {w.strip() for w in (text or "").split(",") if w.strip() and not re.match(r"^\[\[.*\]\]$", w.strip())}
+
+
+def _student_reads(n, allowed, forbidden, qv_names, units):
+    """stack_cas_security::is_allowed_to_read for a student (security 's')."""
+    e = security_map().get(n) or {}
+    sec = e.get("constant", e.get("variable", "-"))
+    if sec == "f":
+        return False
+    if ("keyword" in e or "operator" in e) and "specialallowvariable" not in e:
+        return False
+    if n in allowed:                  # allowed words before forbidden words
+        return True
+    if n in forbidden:
+        return False
+    if units and n in STACK_UNITS:
+        return True
+    if sec == "s":
+        return True
+    if n in qv_names:                 # names the question variables assign
+        return False
+    if len(n) <= 2 and "function" not in e:
+        return True
+    return n[-1:].isdigit()
+
+
+def _student_calls(n, allowed, forbidden, qv_names):
+    """stack_cas_security::is_allowed_to_call for a student."""
+    e = security_map().get(n) or {}
+    sec = e.get("function", "-")
+    if sec == "f" or n in forbidden:
+        return False
+    if sec == "s":
+        return True
+    if n in qv_names:
+        return False
+    if n in allowed:
+        return True
+    if n == "In":
+        return False
+    return len(n) <= 2
+
+
+def student_name_allowed(name, allowed=(), forbidden=(), qv_names=(), units=False):
+    """Whether STACK accepts this name as a variable in a student's answer: as a whole, or - if not -
+    each part between underscores (998_security.filter.php; a part may also be a function name a
+    student may call)."""
+    return not _student_name_errors(name, set(allowed), set(forbidden), set(qv_names), units)
+
+
+def _student_name_errors(name, allowed, forbidden, qv_names, units):
+    if _student_reads(name, allowed, forbidden, qv_names, units):
         return []
-    allowed = {w.strip() for w in (inp.get("allowwords") or "").split(",") if w.strip()}
-    if units:
-        allowed |= STACK_UNITS
-    code = re.sub(r'"(?:[^"\\]|\\.)*"', '""', value)
-    found = []
-    for m in re.finditer(r"(?<![A-Za-z0-9_%])([A-Za-z%_][A-Za-z0-9_%]*)(?!\s*\()", code):
-        w = m.group(1)
-        if w in qv_names and w not in allowed and w not in found:
-            found.append(w)
-    return found
+    parts = name.split("_")
+    if len(parts) == 1:
+        return [name]
+    return [x for x in dict.fromkeys(parts) if x and not (_student_reads(x, allowed, forbidden, qv_names, units) or
+                                                          (x != name and _student_calls(x, allowed, forbidden, qv_names)))]
+
+
+def student_word_errors(inp, value, qv_names, units=False):
+    """STACK's messages for the names of a student's answer that STACK rejects ("Forbidden function: f.",
+    "Forbidden variable or constant: x."): functions first, then variables, as STACK reports them.
+    Checks the input's allowed and forbidden words, the names the question variables assign, STACK's
+    security list, units (units mode) and the rule that other names need at most two characters or a
+    digit at the end; names with underscores part by part."""
+    allowed, forbidden = word_list(inp.get("allowwords")), word_list(inp.get("forbidwords"))
+    code = re.sub(r'"(?:[^"\\]|\\.)*"', '""', value or "")
+    out = []
+    for m in re.finditer(r"(?<![A-Za-z0-9_%])([A-Za-z%_][A-Za-z0-9_%]*)\s*\(", code):
+        n = m.group(1)
+        if not _student_calls(n, allowed, forbidden, qv_names):
+            out.append("Forbidden function: %s." % n)
+    for m in re.finditer(r"(?<![A-Za-z0-9_%])([A-Za-z%_][A-Za-z0-9_%]*)(?![A-Za-z0-9_%]|\s*\()", code):
+        for n in _student_name_errors(m.group(1), allowed, forbidden, qv_names, units):
+            out.append("Forbidden variable or constant: %s." % n)
+    return list(dict.fromkeys(out))
 
 
 _NUM = r"(-?\s*[0-9.]+(?:[eE][-+]?[0-9]+)?)"
@@ -799,6 +863,12 @@ def prt_required_inputs(prt, input_names):
     return [i for i in input_names if i in used]
 
 
+def kill_code(names):
+    """Maxima code removing the names of an earlier run: meclib_kill() (meclib_kill.lisp, loaded by
+    the session) is kill() without Maxima's option variables - kill(simp) breaks Maxima 5.48.1."""
+    return "meclib_kill('[%s])$" % ",".join(names)
+
+
 def tick(label):
     """Maxima code that records the time at this point (the segment before it is "label")."""
     return 'meclib_out("tick", sconcat(%s, "|", string(elapsed_real_time())))$' % mstring(label)
@@ -828,7 +898,7 @@ def prt_code(prt, raw_by_input, default_penalty, lang_de, lang_en, includes_reso
     v = lambda name: "%%_P_%s_%s" % (tag, name)
     code = ['print("@@PRT %s@@")$' % P]
     if others:
-        code.append("kill(%s)$" % ",".join(others))
+        code.append(kill_code(others))
     code.append("simp: %s$" % ("true" if prt["autosimplify"] else "false"))
     code.append("%stack_prt_stop_p: false$")   # STACK: set false before the feedback variables
     fvnames = []
@@ -947,10 +1017,19 @@ def unsafe_expr(expr):
 
 def test_inputs(data, test_exprs):
     """{input: expression} of the test mode of the page: the inputs whose answer is a CAS
-    expression with question variables (not choice, matrix, string and notes inputs; not blank)."""
+    expression with question variables (not choice, string and notes inputs; not blank). A matrix
+    input comes as one expression, e.g. matrix([FC3[1,1]],[FC3[2,1]],[FC3[3,1]]) or FC3."""
     itype = {i["name"]: i.get("type") for i in data["inputs"]}
     return {n: e for n, e in (test_exprs or {}).items()
-            if n in itype and itype[n] not in MCQ_TYPES + ("matrix", "string", "notes") and str(e).strip()}
+            if n in itype and itype[n] not in MCQ_TYPES + ("string", "notes") and str(e).strip()}
+
+
+def cas_expr(expr):
+    """Maxima code that evaluates an expression of the question (model answer, question test input)
+    from a string: errcatch(eval_string(...)) also catches its syntax errors, which would stop the
+    whole Maxima run if the expression were pasted as code (errcatch does not catch parse errors;
+    TM3 09 02, 2026-11-18). A failing expression gives errcatch's [] (not evaluable)."""
+    return "eval_string(%s)" % mstring(expr)
 
 
 def evaluate(session, data, seed, resolver, previous_names=(), answers=None, test_exprs=None):
@@ -962,7 +1041,7 @@ def evaluate(session, data, seed, resolver, previous_names=(), answers=None, tes
     statements = split_statements(data["questionvariables"])
     names, includes, code = [], [], []
     if previous_names:
-        code.append("kill(%s)$" % ",".join(previous_names))
+        code.append(kill_code(previous_names))
     code.append("simp: %s$" % ("true" if data["questionsimplify"] else "false"))
     code.append("stackfltsep: %s$" % mstring(data["decimals"]))
     code.extend(option_commands(data))
@@ -1023,20 +1102,20 @@ def evaluate(session, data, seed, resolver, previous_names=(), answers=None, tes
                         ' if length(%%_e) > 2 then (if stringp(%%_e[3]) then %%_e[3] else string(%%_e[3])) else "", tex1(%%_e[1])]), %%_v[1]))),'
                         ' %%_l: errcatch(mcq_correct(%%_v[1])), if %%_l # [] and %%_l[1] # [] then (%%_l: %%_l[1],'
                         ' meclib_out(%s, string(%s)), meclib_out(%s, fb_tmpl_tostring(%s)))))$'
-                        % (tans, mstring("mcq:" + inp["name"]), mstring("tans:" + inp["name"]), pick,
+                        % (cas_expr(tans), mstring("mcq:" + inp["name"]), mstring("tans:" + inp["name"]), pick,
                            mstring("tanstex:" + inp["name"]), pick))
             continue
         if tans.strip() and "model answer of %s" % inp["name"] not in security:
             code.append('block([%%_v: errcatch(%s)], if %%_v # [] then (meclib_out(%s, string(%%_v[1])),'
                         ' meclib_out(%s, fb_tmpl_tostring(%%_v[1]))))$'
-                        % (tans, mstring("tans:" + inp["name"]), mstring("tanstex:" + inp["name"])))
+                        % (cas_expr(tans), mstring("tans:" + inp["name"]), mstring("tanstex:" + inp["name"])))
     # matrix inputs: the size and the cells of the model answer (STACK takes the size of the
     # input grid from the model answer)
     for inp in data["inputs"]:
         if inp.get("type") == "matrix" and (inp.get("tans") or "").strip():
             code.append('block([%%_v: errcatch(%s)], if %%_v # [] and matrixp(%%_v[1]) then meclib_out(%s,'
                         ' stackjson_stringify(map(lambda([%%_r], map(string, %%_r)), args(%%_v[1])))))$'
-                        % (inp["tans"], mstring("mcells:" + inp["name"])))
+                        % (cas_expr(inp["tans"]), mstring("mcells:" + inp["name"])))
     # syntax hints are castext too (e.g. {@meclib_h_unit@}, multilingual)
     langs_q = languages_used(data["questiontext"])
     for inp in data["inputs"]:
@@ -1064,7 +1143,7 @@ def evaluate(session, data, seed, resolver, previous_names=(), answers=None, tes
                 pick = (', if %%_v # [] and listp(%%_v[1]) and %%_v[1] # [] and every(listp, %%_v[1]) then %%_v: [%s]'
                         % ("mcq_correct(%_v[1])" if itype[name] == "checkbox" else "first(mcq_correct(%_v[1]))"))
             code.append('block([%%_v: errcatch(%s)]%s, if %%_v # [] then meclib_out(%s, string(%%_v[1])))$'
-                        % (expr, pick, mstring("qt:%s:%s" % (qt["testcase"], name))))
+                        % (cas_expr(expr), pick, mstring("qt:%s:%s" % (qt["testcase"], name))))
     # test mode: the expressions evaluated as the inputs of question tests above, kept as strings
     # (%_tv_<input>, false if the expression fails) for answer_code()
     texprs = test_inputs(data, test_exprs) if answers is not None else {}
@@ -1073,7 +1152,7 @@ def evaluate(session, data, seed, resolver, previous_names=(), answers=None, tes
             code.append("%%_tv_%s: false$" % name)
             continue
         code.append('block([%%_v: errcatch(%s)], if %%_v # [] then (%%_tv_%s: string(%%_v[1]), meclib_out(%s, %%_tv_%s))'
-                    ' else %%_tv_%s: false)$' % (expr, name, mstring("tv:" + name), name, name))
+                    ' else %%_tv_%s: false)$' % (cas_expr(expr), name, mstring("tv:" + name), name, name))
     code.append(tick("model answers, syntax hints"))
     texts = {"questiontext": data["questiontext"], "generalfeedback": data["generalfeedback"],
              "questionnote": data["questionnote"], "prtcorrect": data["prtcorrect"],
@@ -1273,7 +1352,7 @@ def variant(session, data, seed, resolver, previous_names=(), load_includes=True
         skip, include_sig = include_plan(session, data, resolver, previous_names)
         load_includes = not skip
     if previous_names:
-        code.append("kill(%s)$" % ",".join(previous_names))
+        code.append(kill_code(previous_names))
     code.append("simp: %s$" % ("true" if data["questionsimplify"] else "false"))
     code.append("stackfltsep: %s$" % mstring(data["decimals"]))
     code.extend(option_commands(data))
@@ -1320,13 +1399,14 @@ def variant(session, data, seed, resolver, previous_names=(), load_includes=True
                       "slow": sorted(tm, key=lambda x: -x[1])[:3]}}, names)
 
 
-def run_tests(session, data, seed, resolver, previous_names=(), testcases=None, on_test=None):
+def run_tests(session, data, seed, resolver, previous_names=(), testcases=None, on_test=None, stop=None):
     """The question tests on one variant, in one session: the question variables once (Maxima
     run 1), then per test one short run - its inputs (CAS expressions, evaluated with the question
     variables as STACK does; a choice input given its list of choices means its correct entries)
     and the PRTs, as a Check in test mode. testcases: the tests to run (default all). on_test:
     called after each test with (testcase, check result, error of the question variables), for
-    the progress of a test run.
+    the progress of a test run. stop: asked before each test; if it returns true, the run ends
+    there (the result has "cancelled": True and the tests done so far).
     Returns ({seed, error, tests: {testcase: check result as in evaluate()}}, names to kill)."""
     v, names = variant(session, dict(data, questionnote=""), seed, resolver, previous_names, None)
     langs = languages_used(data["questiontext"])
@@ -1334,12 +1414,15 @@ def run_tests(session, data, seed, resolver, previous_names=(), testcases=None, 
     itype = {i["name"]: i.get("type") for i in data["inputs"]}
     fv_all = [n for p in data["prts"] for n in fv_names(p)]
     simp = "simp: %s$" % ("true" if data["questionsimplify"] else "false")
-    out, used_tv, times = {}, set(), {}
+    out, used_tv, times, cancelled = {}, set(), {}, False
     for qt in data.get("qtests", []):
         if testcases is not None and qt["testcase"] not in testcases:
             continue
+        if stop and stop():
+            cancelled = True
+            break
         exprs = {n: e for n, e in qt["inputs"].items() if n in itype and str(e).strip()}
-        code = ["kill(%s)$" % ",".join(inputs + ["%_tv_" + n for n in sorted(used_tv)])] if inputs or used_tv else []
+        code = [kill_code(inputs + ["%_tv_" + n for n in sorted(used_tv)])] if inputs or used_tv else []
         code.append(simp)
         for n, e in exprs.items():
             used_tv.add(n)
@@ -1353,7 +1436,7 @@ def run_tests(session, data, seed, resolver, previous_names=(), testcases=None, 
             # string(): Maxima source of the value; a string keeps its quotes (string("a") is a)
             code.append('block([%%_v: errcatch(%s)]%s, if %%_v # [] then (%%_tv_%s: if stringp(%%_v[1]) then '
                         'sconcat("\\"", ssubst("\\\\\\"", "\\"", %%_v[1]), "\\"") else string(%%_v[1]), meclib_out(%s, %%_tv_%s))'
-                        ' else %%_tv_%s: false)$' % (e, pick, n, mstring("tv:" + n), n, n))
+                        ' else %%_tv_%s: false)$' % (cas_expr(e), pick, n, mstring("tv:" + n), n, n))
         checked = {}
         code.insert(0, tick("start"))
         code += answer_code(dict(data, specificfeedback=""), {}, langs, resolver, checked, names, exprs)
@@ -1367,8 +1450,44 @@ def run_tests(session, data, seed, resolver, previous_names=(), testcases=None, 
         times[qt["testcase"]] = {"wall": round(time.time() - t0, 3), "maxima": round(sum(x for _l, x in tm), 3),
                                  "slow": sorted(tm, key=lambda x: -x[1])[:3]}
     kill = names + inputs + ["%_tv_" + n for n in sorted(used_tv)] + [n for n in fv_all if n not in names]
-    return {"seed": seed, "error": v["error"], "tests": out,
-            "time": {"variables": v["time"], "tests": times}}, kill
+    res = {"seed": seed, "error": v["error"], "tests": out, "time": {"variables": v["time"], "tests": times}}
+    if cancelled:
+        res["cancelled"] = True
+    return res, kill
+
+
+# STACK's validation of a units input (stackunits.mac, stack_validate_units()): the answer must be
+# number * units; a sum of quantities (12*kg+300*g), units alone, a missing or an extra unit make it
+# invalid - the PRT does not run. Same checks with STACK's functions; "" if valid, else the note.
+UNITS_CHECK = """meclib_units_check(%_e, %_t) := block([simp:false, %_sa, %_sb],
+  if %_e = EMPTYANSWER then return(""),
+  %_sa: stackunits_make(%_e), %_sb: stackunits_make(%_t),
+  if is_simp(stack_units_nums(%_sa) = NULLNUM) then return("ATUnits_SA_only_units"),
+  if not(emptyp(listofvars(stack_units_nums(%_sa)))) then return("ATUnits_SA_bad_units"),
+  if is_simp(stack_units_units(%_sa) = NULLUNITS) and not(is_simp(stack_units_units(%_sb) = NULLUNITS))
+    then return("ATUnits_SA_no_units"),
+  if not(is_simp(stack_units_units(%_sa) = NULLUNITS)) and is_simp(stack_units_units(%_sb) = NULLUNITS)
+    then return("ATUnits_SA_excess_units"),
+  "")$"""
+UNITS_NOTES = {
+    "ATUnits_SA_only_units": "only units, no number",
+    "ATUnits_SA_bad_units": "the units must be attached to a number by multiplication (e.g. 3.2*m/s); STACK accepts "
+                            "no sum of quantities (12*kg+300*g) and no other names in the number",
+    "ATUnits_SA_no_units": "no units, but the model answer has units",
+    "ATUnits_SA_excess_units": "units, but the model answer has none",
+}
+
+
+def _accept_code(inp, n):
+    """Maxima code after the answer n is read: valid (with its TeX) - for a units input only if
+    STACK's units validation accepts it, else invalid with the note in ans:<n>:msg."""
+    state, tex, msg = (mstring("ans:%s:%s" % (n, k)) for k in ("state", "tex", "msg"))
+    ok = 'meclib_out(%s, "valid"), meclib_out(%s, fb_tmpl_tostring(%s))' % (state, tex, n)
+    if inp.get("type") != "units":
+        return ok
+    tans = (inp.get("tans") or "").strip() or "0"
+    return ('block([%%_u: errcatch(meclib_units_check(%s, %s))], if %%_u # [] and %%_u[1] # "" then '
+            '(meclib_out(%s, "invalid"), meclib_out(%s, %%_u[1])) else (%s))' % (n, tans, state, msg, ok))
 
 
 def answer_code(data, answers, langs, resolver, checked, qv_names=(), texprs=None):
@@ -1379,6 +1498,8 @@ def answer_code(data, answers, langs, resolver, checked, qv_names=(), texprs=Non
     names = [i["name"] for i in data["inputs"]]
     raw_by_input = {n: answers.get(n, "") for n in names}
     code = ['print("@@ANSWERS@@")$', "simp: false$"]
+    if any(i.get("type") == "units" for i in data["inputs"]):
+        code.append(UNITS_CHECK)
     inputs = {}
     for inp in data["inputs"]:
         n = inp["name"]
@@ -1386,10 +1507,8 @@ def answer_code(data, answers, langs, resolver, checked, qv_names=(), texprs=Non
         if texprs and n in texprs:
             inputs[n] = {"state": "?", "test": True}
             code.append('block([%%_p: []], if stringp(%%_tv_%s) then %%_p: errcatch(parse_string(%%_tv_%s)),'
-                        ' if %%_p = [] then meclib_out(%s, "invalid") else ('
-                        '%s: %%_p[1], meclib_out(%s, "valid"), meclib_out(%s, fb_tmpl_tostring(%s))))$'
-                        % (n, n, mstring("ans:%s:state" % n), n, mstring("ans:%s:state" % n),
-                           mstring("ans:%s:tex" % n), n))
+                        ' if %%_p = [] then meclib_out(%s, "invalid") else (%s: %%_p[1], %s))$'
+                        % (n, n, mstring("ans:%s:state" % n), n, _accept_code(inp, n)))
             continue
         if inp.get("type") == "matrix":
             mstate, value = matrix_answer(inp, raw, data["decimals"])
@@ -1412,19 +1531,17 @@ def answer_code(data, answers, langs, resolver, checked, qv_names=(), texprs=Non
                 continue
         else:
             value = student_value(inp, raw, data["decimals"])
-            bad = (question_variable_words(inp, value, qv_names, uses_units(data))
+            bad = (student_word_errors(inp, value, qv_names, uses_units(data))
                    if inp.get("type") not in ("string", "notes") else [])
             if bad:
-                inputs[n] = {"state": "invalid", "value": value,
-                             "msg": "Forbidden variable or constant: %s." % ", ".join(bad),
-                             "hint": "STACK rejects names of question variables in answers (allow them with "
-                                     "the input option \"allowed words\")"}
+                inputs[n] = {"state": "invalid", "value": value, "msg": " ".join(bad),
+                             "hint": "STACK accepts in answers only names of at most two characters, names ending in a "
+                                     "digit and names it knows, not the forbidden words of the input or the names of "
+                                     "question variables; the input option \"allowed words\" allows more"}
                 continue
         inputs[n] = {"state": "?", "value": value}
         code.append('block([%%_p: errcatch(parse_string(%s))], if %%_p = [] then meclib_out(%s, "invalid") else ('
-                    '%s: %%_p[1], meclib_out(%s, "valid"), meclib_out(%s, fb_tmpl_tostring(%s))))$'
-                    % (mstring(value), mstring("ans:%s:state" % n), n, mstring("ans:%s:state" % n),
-                       mstring("ans:%s:tex" % n), n))
+                    '%s: %%_p[1], %s))$' % (mstring(value), mstring("ans:%s:state" % n), n, _accept_code(inp, n)))
     checked["inputs"] = inputs
     checked["prts"] = {}
     code.append(tick("answers"))
@@ -1460,7 +1577,7 @@ def answer_code(data, answers, langs, resolver, checked, qv_names=(), texprs=Non
     if sfb.strip():
         gone = fv_all + [n for n in names if n not in fv_all]
         if gone:
-            code.append("kill(%s)$" % ",".join(gone))
+            code.append(kill_code(gone))
         code.append("simp: %s$" % ("false" if str(data.get("questionsimplify", "1")) == "0" else "true"))
         md = data["formats"].get("specificfeedback") == "markdown"
         code.append('fb_tmpl_md: %s$' % ("true" if md else "false"))
@@ -1511,10 +1628,15 @@ def check_results(checked, results, stdout, data):
         out["inputs"][n] = {"state": state, "tex": first("ans:%s:tex" % n), "value": info.get("value")}
         if info.get("test"):      # test mode: the value of the expression
             out["inputs"][n].update(test=True, value=first("tv:" + n))
-            if state == "invalid":
+            if state == "invalid" and not first("ans:%s:msg" % n):
                 out["inputs"][n]["msg"] = "The expression cannot be evaluated with the question variables."
         if info.get("msg"):
             out["inputs"][n].update(msg=info["msg"], hint=info.get("hint"))
+        note = first("ans:%s:msg" % n)
+        if note:                  # STACK's units validation (UNITS_CHECK)
+            out["inputs"][n].update(msg="%s: %s" % (note, UNITS_NOTES.get(note, "invalid")),
+                                    hint="the units input of STACK accepts only number * units (stack_validate_units); "
+                                         "the PRT does not run")
         if info.get("empty"):
             out["inputs"][n]["empty"] = True     # blank, valid by allowempty
     errors = {}

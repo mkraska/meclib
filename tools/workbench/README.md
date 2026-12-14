@@ -155,7 +155,7 @@ its sections, always in reach while the column scrolls.
 - Editor bar: ↶ / ↷ (undo, redo), Rename, Snippet, Graphic ↗, then the sections Review,
   Variables, Text, Inputs, Options, General FB, Specific FB, Note, PRTs and
   each PRT by name.
-- Preview bar: Restart, Update (save and evaluate, Ctrl+Enter), TAns (model answers), Check, the question tests, de / en, `0.5` / `0,5`,
+- Preview bar: Restart, Update (save and evaluate, Ctrl+Enter), TAns (model answers), Check with its engine Maxima | API, the question tests, de / en, `0.5` / `0,5`,
   simp, then the sections Question, General FB, Note, Messages, Inputs, PRT
   graphs, Variables.
 - `⋯` at the top of a bar: the side of the bar (left or right of its column;
@@ -226,7 +226,7 @@ question variable `X` (another expression can be given). Types and defaults
 | expression | algebraic, size 15, syntax hint `{@meclib_h_alg@}`, insert stars 3, forbid float | AlgEquiv | `fb_vars(S_X, X)` |
 | expression with rounded numbers | algebraic, size 15, syntax hint `{@meclib_h_alg@}`, insert stars 3, floats allowed | feedback variables `[txt, isOK]: fb_floats(S_X, X, tol);`, AlgEquiv `isOK` = `true` | `txt` |
 | vector / matrix of numbers | matrix, size 4, insert stars 3 | feedback variables `[txt, isOK]: fb_unit_matrix(S_X, X, tol, labels);`, AlgEquiv `isOK` = `true` | `txt` |
-| vector / matrix of expressions | matrix, size 8, insert stars 3, forbid float | feedback variables `txt: fb_vars_matrix(S_X, X, [], labels);`, AlgEquiv `S_X` = `X` | `txt` |
+| vector / matrix of expressions | matrix, size 8, insert stars 3, floats allowed | feedback variables `[txt, isOK]: fb_floats_matrix(S_X, X, 0, labels);`, AlgEquiv `S_X` = `X` | `txt` |
 | choice: dropdown list / radio buttons | dropdown / radio, model answer `X_mcq`, not verified, no validation | AlgEquiv `S_X` = `mcq_correct(X_mcq)[1]` | none |
 
 The syntax hints are the multilingual ones from `fb_value.mac` (wiki page
@@ -246,7 +246,8 @@ x-, y-, z-component, `index` = Element 1, 2, ..., or a list such as
 question variable, a placeholder `X: matrix([0],[0]);` of the size given in
 the dialog is added to the question variables; the size of the model answer
 sets the size of the input. See the wiki drafts `doc/wiki/fb_unit_matrix().md`
-and `doc/wiki/fb_vars_matrix().md`.
+and `doc/wiki/fb_floats_matrix().md`. Review rule `matrix.fb-floats` converts
+older `txt: fb_vars_matrix(S_X, X, [])` to `fb_floats_matrix()`.
 
 The two choice types take a list of choices `[[value, true/false, display], ...]`
 as model answer (wiki "Multiple Choice Questions"), by default the question
@@ -320,6 +321,22 @@ variables, line 4: apply: subscript must be an integer; found: i_beam").
 Next to the inputs the answer is shown typeset (or "invalid input" if it
 does not parse).
 
+**Check in STACK itself**: the pair **Maxima | API** below Check chooses the
+engine (kept) - one setting for Check and for the question tests. With **API** the answers as typed go to STACK (STACK API in
+Docker, POST `/api/q/stackcheck`: route `grade` on the variant in the preview,
+then route `validate` for each answered input with a validation field that is not
+bound to a graphic; includes as for the question tests, by the meclib source).
+The preview shows STACK's own HTML: the validation next to the inputs, the
+feedback of each PRT with STACK's standard feedback, the specific feedback,
+plots and `[[jsxgraph]]` graphics in the feedback (STACK's frames, which load
+JSXGraph from the API; the `[[include]]` of meclib.js is the question's own,
+so with the source "local working copy" the graphic may use another meclib.js
+than the preview); below each PRT score, mark, penalty and answer notes. There is
+no route through the PRTs and no feedback variables (STACK does not report them).
+"not gradable" in the messages: an answer is missing or invalid. Test mode always
+checks in the workbench. Useful when the workbench's Maxima differs from the
+server's (e.g. Maxima 5.48.1 on Windows) or to compare with Moodle.
+
 **PRTs on their own**: as in STACK, each PRT sees the question variables and
 the inputs, but not the feedback variables of the other PRTs (they are deleted
 before each PRT); a PRT that uses `obj` without computing it fails here as in
@@ -377,12 +394,16 @@ the value ("→ ..."). Another seed keeps the expressions, so other variants can
 be checked before saving. For a new test the inputs keep their current
 answers, an input with the model answer becomes the name of its variable
 (e.g. `NN`, as STACK's default test); "✎" fills in the stored expressions.
-Choice, matrix and string inputs are entered as usual and stored with their
+The cells of a matrix input take expressions too (`FC3[1,1]`, `F3/L*r`, ...);
+the test stores them as one expression `matrix([FC3[1,1]],[FC3[2,1]],...)`, for
+a new test the cells are the model answer's entries (`FC3[1,1]`, ...), and a
+stored test input that is no literal matrix (e.g. `FC3`) shows as `FC3[1,1]`,
+... . Choice and string inputs are entered as usual and stored with their
 value. "Add test" / "Replace test" store the expressions (not their values)
 and the result of their check as expected result, "Save description only"
 changes just the description; saving or "Cancel" ends the test mode and brings
-back the answers from before. "✕" (click twice) deletes the selected test,
-"▶" runs all.
+back the answers from before. "✕" (click twice) deletes the selected test;
+"▶" at the end of a row of the matrix runs all tests on that variant.
 STACK stores a test input value in a database column of 255 characters; a
 longer value (typically the `objects` state of a graphic) would make the import
 into Moodle fail ("error writing to the database"). Such a value goes into a
@@ -392,13 +413,13 @@ test input values with the question variables, so the test is the same.
 Replacing or deleting the test updates or removes the variable. The review
 reports older test cases with too long values (`tests.value-length`,
 required) and moves them the same way.
-The check is the workbench's fast one in Maxima. **STACK ▶** runs all tests in
-STACK itself (below): the buttons get a green or red line for that result,
-failures are listed under them.
+The check is the workbench's fast one in Maxima. With the engine switch
+(Maxima | API in the preview bar) on **API**, the tests run in STACK itself (below): the cells of the
+matrix get a green or red line for that result, failures are listed under them.
 
 **STACK itself (STACK API in Docker)**: STACK's own PHP code without Moodle,
 with STACK's input validation, compilation and PRTs - for the question tests
-("STACK ▶") and for timing. It runs in Docker Desktop, in two containers built
+(engine "API" of the Tests column) and for timing. It runs in Docker Desktop, in two containers built
 once on this machine for the STACK version of the Moodle server
 (`config/stack/<version>/`) and its Maxima version, plus a small web server
 that offers the Maxima files of the working copy to `stack_include` (meclib
@@ -413,11 +434,19 @@ Maxima server of STACK's own images) into `.cache/stackapi/`, builds the
 images `meclib-stackapi:<version>` (STACK's `api/docker/Dockerfile`, PHP 8.4)
 and `meclib-goemaxima:<version>-<maxima>` (Maxima compiled from source) and
 writes `.cache/stackapi/docker-compose.yml`. The workbench starts the
-containers on the first "STACK ▶" (Docker Desktop must be running); `python
+containers on the first test run with the engine "API" (Docker Desktop must be running); `python
 stackapi.py down` stops them, `status` reports. The API is
 `http://localhost:3080` (STACK's routes render, validate, grade, test).
-STACK compiles the question on every call (the API has no cache): a test takes
-seconds, with large includes up to a minute. The tests are graded with the
+STACK compiles the question on every call (the API has no cache): the workbench
+sends one call per variant (route `test`, POST `/api/q/stacktest`) with only that
+variant as deployed seed and only the tests to run, so STACK runs them as in
+Moodle (test inputs evaluated with that variant's question variables); a call
+takes seconds, with large includes up to a minute. The API refuses the tests of a
+question with warnings, where Moodle's bulk test only reports them; meclib
+questions always have the language warning (empty `[[lang]]` blocks in the
+question text, needed for German feedback). The workbench then sends the question
+again without the `[[lang]]` markers (their contents stay) and reports only a
+warning that remains. The tests are graded with the
 route "grade" (the route "test" refuses questions for which STACK reports
 language warnings, e.g. PRT feedback without `[[lang]]` blocks next to
 multilingual feedback functions). `MECLIB_STACKAPI_URL` (environment variable
@@ -436,11 +465,23 @@ feedback by hand (as "Start again" in Moodle's preview).
 Approximations: STACK's input validation is only approximated. The workbench
 converts a decimal comma to a point (and `;` to `,`), inserts `*` for spaces
 and implied products according to "insert stars", and accepts whatever then
-parses in Maxima (no forbidden words, no syntax checks). One rule of STACK's
-validation is reproduced: an answer that uses the name of a question variable
-as a variable is invalid ("Forbidden variable or constant: v."), unless the
-name is among the input's allowed words; the PRTs that need that input do not
-run. Answer test feedback
+parses in Maxima (no syntax checks). The names in an answer are checked as STACK
+checks them for students (`student_word_errors()` in `stack_question.py`, after
+`stack_cas_security`): a variable is accepted if it is an allowed word of the
+input; otherwise it is rejected if it is a forbidden word or the name of a
+question variable; accepted are units (units mode), names STACK knows as student
+variables (`Delta`, `omega`, `%pi`, ...), and names of at most two characters or
+ending in a digit; a name with underscores that is none of these is checked part
+by part (`Delta_p`, `F_Ax` are fine, `Fhat`, `phi_dot` not). Function calls:
+rejected if forbidden words or names of question variables, accepted if STACK
+allows them or they are allowed words or have at most two characters. Messages as
+STACK's ("Forbidden variable or constant: F.", "Forbidden function: solve.");
+the PRTs that need that input do not run. STACK's placeholders such as
+`[[BASIC-ALGEBRA]]` in the word lists are not resolved (review hint
+`inputs.word-lists`). A units input accepts, as in STACK (`stack_validate_units()`),
+only number * units: a sum of quantities (`12*kg+300*g`, also from a test input
+`m_A*kg+3`), units alone, a missing or an extra unit make it invalid, with
+STACK's note (`ATUnits_SA_bad_units`, ...); its PRTs do not run. Answer test feedback
 appears as STACK's message keys (e.g. `ATAlgEquiv_SA_not_logic`), not
 translated.
 
@@ -628,21 +669,38 @@ question with inputs needs question tests.
 - **Variants:** the question notes of the deployed variants are loaded by
   themselves when the column shows a question (and after a change of the
   deployed seeds; POST `/api/q/variants` with `seeds`). "Survey" evaluates the question variables and the question
-  note for the seeds 1..N (N on the page, default 10, kept) and the deployed
-  seeds, one Maxima run per seed (POST `/api/q/variants`; the progress box
+  note for the seeds from .. to (on the page, default 1 .. 10, kept; at most 500
+  at a time) and the deployed seeds; a further survey adds to the table (e.g. 21 .. 30
+  after 1 .. 20), one Maxima run per seed (POST `/api/q/variants`; the progress box
   shows the seed). Errors and repeated notes are marked ("same as 3"; red
   when two deployed variants share a note). A tick deploys a variant or takes
   it out: `<deployedseed>` is written to the file at once, after the PRTs
   (POST `/api/q/seeds`, undo as other edits). The seed button shows the
   variant in the preview.
 - **Matrix of variants and tests:** each row (deployed variants first, then
-  the other surveyed ones) has a button per question test. A click shows that
-  variant in the preview, fills in the test and checks it; green passed, red
-  failed, grey not run on that variant, a bar below: the result in STACK
-  itself (variant in the preview). A test number in the head runs the test on
-  every deployed variant; "Tests on deployed" runs all tests on all of them. These two run in
-  one request (POST `/api/q/testrun`): per variant the question variables once, then each test
-  (its inputs and the PRTs) as a short run of its own; the preview is not touched.
+  the other surveyed ones) has a button per question test and ▶ at its end
+  (all tests on that variant); "+" in the head of that column adds a test.
+  Green passed, red failed, grey not run on that variant, a bar below: the
+  result in STACK itself. A test number in the head runs the test on every
+  deployed variant; "Tests on deployed" runs all tests on all of them.
+- **Engine and preview**: **Maxima | API** (preview bar, below Check; the same
+  setting as for Check) decides where every run of the matrix and "Tests on deployed" goes - the workbench's fast check
+  or STACK itself (STACK API, one call per variant). **preview** (Maxima only):
+  on, every run goes through the preview: per variant the preview shows it, then
+  each test is filled in and checked, one after the other (the last one stays
+  active, with its route in the test details) - slower, but what the preview
+  shows is what was checked; off, all runs go as below without touching the
+  preview. **preview** is in the editor bar (in manual mode, with the editor on the
+  left, a run without the preview makes no sense). Both settings are kept.
+  **Missing** runs only the cells without a pass of the chosen engine on the
+  deployed variants (not run, failed, or stored for an older version); greyed when
+  none is missing. Shift+click on a test number or a row's ▶ does the same for that
+  column or row.
+  **Stop** ends the run before its next test (Maxima, POST `/api/q/cancel`) or
+  variant (API); the results so far stay. One run at a time.
+- Runs without the preview go in one request (POST `/api/q/testrun`): per variant
+  the question variables once, then each test (its inputs and the PRTs) as a short
+  run of its own.
   While they run, each cell is coloured as soon as its test is done (GET
   `/api/q/progress` with the token of the run); the cells still to run have a
   dashed border, the one running pulses. The result at the end decides.
@@ -652,10 +710,20 @@ question with inputs needs question tests.
   TAns and options, the compared values typeset, the result, the score after
   the branch, the branch's answer note and the answer test's own note. The
   same boxes appear below each PRT graph after a Check.
+  **Accept** (in the head line, after a failed run): the result of this run
+  becomes the expected result of the test - per PRT score, penalty and the full
+  route (NULL for a PRT that did not run); inputs and description stay. Look at
+  the route first. The results of the test on other variants are reset (run it
+  there again). After a failed run with the API (a single cell), the head line
+  says "failed in STACK (API)" with STACK's reason; STACK reports no route, so
+  Accept first offers a run with Maxima in the preview ("Run with Maxima"), and
+  Accept on that run takes its result. If that run passes, the workbench and
+  STACK disagree: the head line says so (nothing to accept).
 - **Approval:** the row "approve" in the head of the matrix has a ✓ under
   each test number. It is active only when the test has passed in this
   session on every deployed variant (on the variant in the preview if none is
-  deployed); otherwise it is grey and its tooltip says why. A click records
+  deployed), in Maxima or in STACK itself, and failed nowhere; otherwise it is
+  grey and its tooltip says why. A click records
   the approval in the question description ("Tests approved: 2 [2026-11-11
   c7db0766]", POST `/api/q/approve`); the expected result of the test is not
   changed. The fingerprint covers question variables and options, inputs, the
@@ -665,6 +733,15 @@ question with inputs needs question tests.
   has a green bar when approved, an amber one when out of date and a red one
   when its last run failed on a variant (badge "not valid: the test failed on
   variant …"); such a test counts as not approved.
+- **Test status across sessions:** the results of the runs (per deployed variant,
+  or the variant run if none is deployed; Maxima and API apart) are stored at the
+  end of each run in `.cache/test_status.json` (per file and question name, with
+  the fingerprint of the approval; POST `/api/q/teststatus/save`) and loaded when
+  the question opens (POST `/api/q/teststatus`), also after a restart. Results
+  stored for another version of the question are ignored as a stale approval is
+  ("approval lapses when the question changes"); a run of the new version starts
+  the test over. Only passed or failed is kept: the reasons and the route come
+  back with the next run. A stored pass counts for the approval.
 - **Inputs and PRTs:** which PRT reads which input (feedback variables,
   SAns, TAns, options), both in the order of the question text; red: an
   input no PRT grades (not one bound to a graphic), a PRT that reads no
@@ -674,12 +751,13 @@ question with inputs needs question tests.
   branch's note; ○ a test that names only the last note of a PRT with several
   nodes (STACK before 4.13 compared only that one): the branch is from the
   route of its last run - write the full route. A branch no test reaches is
-  red; then "+" and "Tests" are red, and the matrix shows as a callout on
-  "+". Aim: every node once true and once false.
-- **Editor bar** in this view: Editor (the switch, back to the editor), Survey, Tests on deployed, new test (+, red
-  while there is none), run all tests on the variant in the preview (▶),
-  STACK ▶, edit (✎) and delete (✕) the test last run, and jumps to the
-  sections; the editor's buttons (snippets, graphic, sections) are hidden.
+  red; then "+" (head of the last column of the matrix) and "Tests" are red,
+  and the coverage shows as a callout on "+". Aim: every node once true and once false.
+- **Editor bar** in this view: Editor (the switch, back to the editor), preview,
+  Tests on deployed, Stop, edit (✎) and delete (✕) the test last run, and the sections
+  (light blue, the one in sight darker); the editor's buttons (snippets, graphic, sections)
+  are hidden. "Survey" is next to the number of seeds in the box of the matrix, red for a
+  randomised question without deployed variants.
 - "Tests" in the editor bar is red when something is to do: no question tests,
   a branch without a test, tests not approved (or out of date), failing tests, a randomised question without deployed variants, deployed
   variants with the same note or with an error (the reasons are in its tooltip
@@ -706,6 +784,12 @@ and the question variables (now and in the run before) assign no name the file d
 it is loaded again. A change in the working copy (meclib source "local working copy") is picked up
 by the next Update or Check. The messages say what happened ("includes reused: ..." or "includes
 loaded again: fb_value.mac changed").
+
+A Maxima session that failed (timeout, process ended) is dropped: the next run of the
+question starts a new one. Before a run, the names of the previous run are removed with
+`meclib_kill()` (`meclib_kill.lisp`), which leaves Maxima's option variables alone - a
+question that sets `simp` in its question variables would otherwise get `kill(simp)`,
+which Maxima 5.48.1 does not survive.
 
 A run of Maxima (Update, Check) is stopped after 60 s; the first run in a new
 session may take 180 s (on Windows it can take much longer than the next
@@ -751,7 +835,8 @@ Rendering follows STACK where it matters for checking a question: the
 question options (decimal separator, multiplication sign, ...), castext
 (`{@...@}`, `{#...#}`, `[[if]]`, `[[foreach]]`, `[[define]]`, `[[comment]]`,
 `[[lang]]`), math mode detection for `{@...@}`, and Markdown texts including
-Markdown's backslash escapes. `plot()` in castext (also `{@plot(...)@}` in
+Markdown's backslash escapes (as in Moodle's MarkdownExtra: a backslash
+before a character it does not escape, such as `\,` or `\;`, stays). `plot()` in castext (also `{@plot(...)@}` in
 the feedback) writes its SVG to `.cache/plots/` (emptied at server start),
 served under `/plots/`; gnuplot is taken from the Maxima installation
 (`<maxima>/gnuplot/bin/gnuplot.exe`), else from the PATH. In Markdown, write math as `\\\( ... \\\)`:
@@ -760,6 +845,37 @@ STACK detects math mode for `{@...@}` only after three backslashes (with
 formula). HTML blocks inside Markdown (lines starting with `<p>`, `<div>`,
 ...) keep single backslashes. Other castext blocks are shown as text. Input
 validation and the exact Moodle layout are not reproduced.
+
+### Moodle (gitsync)
+
+For a question file in a [qbank_gitsync](https://github.com/maths/qbank_gitsync)
+repository (a git repository with a `*_question_manifest.json`, made by
+gitsync's `createrepo.php`), the rail of the editor shows the button
+**Moodle**. It replaces the editor (like **Tests**) by the view of the
+repository:
+
+- course and question bank, links to the bank and to the versions of the
+  open question in Moodle;
+- the questions of the repository with their state: *in Moodle*, *changed,
+  not committed*, *committed, not imported*, *new, not in Moodle yet*,
+  *deleted, not committed* (click a row to open the question). The file tree
+  marks them with ● (changed), ↑ (to import), + (new) and ✕ (deleted);
+- **Commit**: commits all changes of the repository (`git add -A`) with a
+  message (suggested from the changed questions); the workbench's backups
+  (`.workbench-history/`, `*.xml.bak`) are added to `.gitignore`;
+- **Import to Moodle** / **Export from Moodle**: runs gitsync's
+  `importrepotomoodle.php` / `exportrepofrommoodle.php` for the whole
+  repository. Both need a repository without uncommitted changes. The output
+  is shown; gitsync's question "Abort? y/n" after its summary is answered
+  with **Continue** or **Abort**. After an export the changes from Moodle
+  appear as *changed, not committed*: look at them and commit them.
+
+gitsync's command line scripts are expected in `gitsync/cli` next to the
+meclib repository (`.../GitHub/gitsync`), PHP on the PATH; otherwise set
+`"gitsync_cli"` and `"php"` in `workbench_config.local.json`. The Moodle
+URL and the web service token come from gitsync's own `cli/config.php`; the
+workbench never reads that file, it only passes the repository, the
+manifest and the instance name (`-r`, `-f`, `-i`).
 
 ## Tests
 
@@ -926,7 +1042,7 @@ Further without internet:
   fetches them from GitHub; without a connection it uses the copy of the last
   successful fetch and says so (message on the Questions page, source info of
   the graphic); without any earlier copy it reports the error.
-- Maxima evaluation, the Tests page, the offline Maxima tests and STACK ▶ in
+- Maxima evaluation, the Tests page, the offline Maxima tests and the engine API in
   Docker (with the meclib source "local working copy") need no internet.
 - The syntax help uses STACK's documentation from `.cache/` once
   `build_help.py` has downloaded it.
@@ -937,8 +1053,8 @@ Older local copies configured by hand (`"mathjax": {"... (local)":
 
 ### STACK API (optional)
 
-Only needed for **STACK ▶** on the Questions page (question tests run by STACK
-itself, with STACK's input validation); everything else works without it.
+Only needed for the engine **API** (Maxima | API in the preview bar: question tests and
+Check run by STACK itself, with STACK's input validation); everything else works without it.
 Set up once per computer:
 
 1. **Docker Desktop**: install it from <https://www.docker.com/products/docker-desktop/>
@@ -948,7 +1064,7 @@ Set up once per computer:
        docker run hello-world
 
    It prints "Hello from Docker!". Docker Desktop must be running whenever
-   STACK ▶ is used (it can start with Windows: Settings → General).
+   the engine API is used (it can start with Windows: Settings → General).
 2. **Versions of the Moodle server**: put this line into the text of any
    question (a test question in your course is enough) and preview it:
 
@@ -973,9 +1089,17 @@ Set up once per computer:
        python stackapi.py up
 
    starts the containers and ends with `"running": true`. Then open a
-   question with test cases and press STACK ▶. The workbench also starts the
-   containers itself on the first STACK ▶. `python stackapi.py down` stops
+   question with test cases, switch the Tests column to API and run a test. The
+   workbench also starts the containers itself on the first such run. `python stackapi.py down` stops
    them (they use memory while running), `python stackapi.py status` reports.
+
+**Several STACK versions**: each `build --stack <number>` keeps its images
+and records them in `.cache/stackapi/settings-<number>.json`. The API follows
+the STACK version chosen in the header of the workbench: before a run with the
+API the workbench switches the containers to the images of that version
+(`docker compose up -d` with a rewritten compose file, a few seconds, no build).
+If that version was not built, the run stops with the `build` command to use.
+On the command line: `python stackapi.py up --stack <number>`.
 
 When the Moodle server gets a new STACK or Maxima version, add the
 `config/stack/<number>/` folder if needed and run `build` again with the new
@@ -987,7 +1111,7 @@ The build writes the path of the working copy's `Maxima` folder into
 source "local working copy"): after moving the repository, run `build` again
 (fast, the images are reused from Docker's cache) or edit that path.
 
-If STACK ▶ reports that the STACK API does not answer: is Docker Desktop
+If a run with the engine API reports that the STACK API does not answer: is Docker Desktop
 running? `python stackapi.py up` shows Docker's messages;
 `docker compose -f .cache/stackapi/docker-compose.yml logs stack` shows those
 of the API. Port 3080 must be free. `MECLIB_STACKAPI_URL` (environment
@@ -1016,6 +1140,8 @@ instead.
   proxies whitelisted GitHub files with the correct content type (GitHub's
   raw files are served as plain text, which browsers refuse to run as
   scripts)
+- `gitsync_wb.py` - gitsync repositories: state of the questions, commit,
+  runs of gitsync's import and export scripts (the Moodle view)
 - `qfile.py` - question files: reading, writing back only the edited fields,
   new questions from the template
 - `stack_question.py` - evaluates question variables and castext with Maxima
