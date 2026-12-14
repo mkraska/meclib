@@ -32,6 +32,7 @@ The review of the [[Meclib Workbench]] (Questions page, **Review** at the top of
 | [`feedback.inputs`](#feedbackinputs) | recommended | no | Input used in the … |
 | [`matrix.feedback`](#matrixfeedback) | recommended / hint | partly | Element-wise feedback for a matrix input |
 | [`matrix.layout`](#matrixlayout) | recommended / hint | partly | Layout of a matrix input |
+| [`matrix.fb-floats`](#matrixfb-floats) | recommended / hint | partly | fb_floats_matrix() for a symbolic matrix input |
 | [`inputs.no-prt`](#inputsno-prt) | hint | yes | Input not graded by any PRT |
 | [`inputs.allowwords`](#inputsallowwords) | required | yes | Names students may not type |
 | [`inputs.word-lists`](#inputsword-lists) | hint | no | Word lists not checked by the workbench |
@@ -144,7 +145,7 @@ Message:
 
 Level: **hint** · automatic fix: **no** · function `r_unit_twice_text()`
 
-`{@X@}` followed by a unit written in TeX (\,\mathrm{N}, \, m{Nm}) where the question variable X has a unit already: the unit is shown twice ("3,6 N mm Nm"). Either the unit in the text or the one in the variable is to go - no automatic fix.
+`{@X@}` followed by a unit written in TeX (\,\mathrm{N}, \,\rm{Nm}) where the question variable X has a unit already: the unit is shown twice ("3,6 N mm Nm"). Either the unit in the text or the one in the variable is to go - no automatic fix.
 
 Message:
 > …: … followed by a unit in TeX, but … has a unit already (…): the unit appears twice. Remove the unit from the text or from the variable.
@@ -241,7 +242,7 @@ Level: **recommended / hint** · automatic fix: **partly** · function `r_matrix
 
 Matrix inputs (wiki "Matrix input", "Matrix Feedback").
 
-Element-wise feedback. PRT X gets the feedback variable [txt, isOK]: fb_unit_matrix(S_X, T, tol) (numeric: a numeric answer test, fb_unit or the old toList pattern; the answer test becomes AlgEquiv isOK = true, toList is removed) or txt: fb_vars_matrix(S_X, T, vars) (otherwise; AlgEquiv on the matrix stays), feedback `{@txt@}` in both branches, quiet. T is the input's model answer; tolerance and vars are taken from the old PRT, simple symbol labels of the old per-component feedback become the label list. PRTs with several nodes or other feedback text get a hint only.
+Element-wise feedback. PRT X gets the feedback variable [txt, isOK]: fb_unit_matrix(S_X, T, tol) (numeric: a numeric answer test, fb_unit or the old toList pattern; the answer test becomes AlgEquiv isOK = true, toList is removed) or [txt, isOK]: fb_floats_matrix(S_X, T, 0) (otherwise; AlgEquiv on the matrix stays, the input allows decimal numbers, which fb_floats() needs) - txt: fb_vars_matrix(S_X, T, vars) where the old feedback checked the terms of a list of variables (fb_vars(.., [a, b])), which fb_floats() does not do. Feedback `{@txt@}` in both branches, quiet. T is the input's model answer; tolerance and vars are taken from the old PRT, simple symbol labels of the old per-component feedback become the label list. PRTs with several nodes or other feedback text get a hint only.
 
 Messages:
 > PRT … (matrix input …): add  …  to the feedback variables; feedback `{@txt@}` in both branches, quiet…. Labels: ….
@@ -262,6 +263,18 @@ Messages:
 > Input … (matrix) is not in a table row label | input | validation; this layout is not converted automatically.
 
 See also: https://github.com/mkraska/meclib/wiki/Matrix-input
+
+### `matrix.fb-floats`
+
+Level: **recommended / hint** · automatic fix: **partly** · function `r_matrix_fb_floats()`
+
+A PRT of a matrix input with txt: fb_vars_matrix(S_X, T, []) (no list of variables) only reports missing and unexpected variables - not a wrong sign, a wrong factor, a missing term or a variable where 0 belongs. The fix writes [txt, isOK]: fb_floats_matrix(S_X, T, 0) (labels kept) and lets the input accept decimal numbers, which fb_floats() needs; the answer test (exact) stays. With a list of variables for the term check, fb_vars_matrix() stays (TM1 13 04a, 2026-12-14).
+
+Messages:
+> PRT …: … reports only missing and unexpected variables, not a wrong sign, a wrong factor, a missing term or a variable where 0 belongs. The fix writes … (labels kept); the input … then accepts decimal numbers. The answer test (exact) stays.
+> PRT …: … reports only variables; fb_floats_matrix() says more, but isOK is used already - convert by hand.
+
+See also: https://github.com/mkraska/meclib/wiki/fb_floats_matrix()
 
 ### `inputs.no-prt`
 

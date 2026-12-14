@@ -1,5 +1,13 @@
 ### Dev Branch
 
+2026 12 14
+- [[Meclib Workbench]]: the input dialog's "vector / matrix of expressions" uses `[txt, isOK]: fb_floats_matrix(S_X, X, 0)` (decimal numbers allowed); review rule `matrix.fb-floats` converts `txt: fb_vars_matrix(S, T, [])` to it, `matrix.feedback` converts old per-component feedback to it (`fb_vars_matrix()` stays where a list of variables is checked)
+- [[fb_floats_matrix()]]: new, element-wise [[fb_floats()]] for vector and matrix answers, `[txt, isOK]` like [[fb_unit_matrix()]] (TM1 13 04a). [[fb_floats()]]: no more "Sorry, I have no more specific hints" (no text instead); a variable where the model answer is 0 is reported as unexpected; an answer 0 gets no unit message
+
+2026 12 10
+- [[fb_unit_matrix()]], [[fb_vars_matrix()]]: work in a PRT with simplification off (as recommended with fb_unit) - the loop over the elements counted 1, 1+1, ... and stopped with "apply: subscript must be an integer; found: 1+1" (TM1 13 02 Ballon)
+- [[Meclib Workbench]], question tests: in test mode the cells of a matrix input take CAS expressions with question variables (`FC3[1,1]`, ...), stored as `matrix([FC3[1,1]],...)` - the test holds for every variant; before, the cells were read as a student's answer (question variables forbidden) and the test kept the numbers of one variant (TM1 13 02 Ballon)
+
 2026 12 07
 - [[Meclib Workbench]], answers to a units input are validated as STACK does (number * units; a sum of quantities such as `12*kg+300*g` or `m_A*kg+3`, units alone, a missing or an extra unit: invalid with STACK's note, the PRT does not run) - in the preview, the test mode and question test runs; before, such an answer reached the PRT and `fb_unit` reported "dimensionless" (TM1 12 04)
 - [[Meclib Workbench]], engine API: grading answers where no PRT runs (all inputs invalid) no longer ends the request without answer; "Tests on deployed" with the API also works for questions with `<span class="multilang" lang="de">` (its language was still seen after the [[lang]] markers were removed)

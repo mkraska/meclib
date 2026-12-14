@@ -639,7 +639,7 @@
         <option value="expression">expression (fb_vars)</option>
         <option value="floats">expression with rounded numbers (fb_floats)</option>
         <option value="matrix">vector / matrix of numbers (fb_unit_matrix)</option>
-        <option value="matrixexpr">vector / matrix of expressions (fb_vars_matrix)</option>
+        <option value="matrixexpr">vector / matrix of expressions (fb_floats_matrix)</option>
         <option value="dropdown">choice: dropdown list</option>
         <option value="radio">choice: radio buttons</option>
       </select></div>
@@ -1765,7 +1765,7 @@ async function check(engine) {
   const body = { path: file.path, index: qindex, src: $("src").value, answers };
   if (testMode) {    // the inputs with expressions get their values (evaluated with the question variables)
     body.test_exprs = {};
-    for (const inp of result.inputs || []) if (exprInput(inp)) body.test_exprs[inp.name] = inputValues[inp.name] ?? "";
+    for (const inp of result.inputs || []) if (exprInput(inp)) body.test_exprs[inp.name] = testExpr(inp);
   }
   $("status").textContent = "checking ...";
   $("checkBtn").disabled = true;
@@ -1973,7 +1973,10 @@ function fillModelAnswers() {
   if (!result) return;
   for (const inp of result.inputs || []) {
     // test mode: the model answer as written (e.g. Qmax), so the test holds for every variant
-    if (testMode && exprInput(inp) && inp.tans) { inputValues[inp.name] = inp.tans; continue; }
+    if (testMode && exprInput(inp) && inp.tans) {
+      inputValues[inp.name] = inp.type === "matrix" ? JSON.stringify(matrixExprCells(inp, inp.tans)) : inp.tans;
+      continue;
+    }
     let v = inp.tans_raw;
     if (v == null) continue;
     if (inp.type === "string" || inp.type === "notes") { try { v = JSON.parse(v); } catch (e) { /* not a string literal */ } }
@@ -3538,11 +3541,12 @@ async function runTest(qt, quiet) {
   if (!quiet) renderTests();
   return testResults[qt.testcase];
 }
-// inputs that take an expression in test mode: not choice, matrix, string and notes inputs,
-// and not inputs bound to a graphic (input-ref-...): the graphic writes its state into them in
-// the students' syntax (e.g. [0;0;...] with decimal comma), which is an answer, not a CAS expression
+// inputs that take an expression in test mode: not choice, string and notes inputs (a matrix input:
+// one expression per cell, see matrixExprCells), and not inputs bound to a graphic (input-ref-...):
+// the graphic writes its state into them in the students' syntax (e.g. [0;0;...] with decimal
+// comma), which is an answer, not a CAS expression
 function exprInput(inp) {
-  return !MCQ_TYPES.includes(inp.type) && !["matrix", "string", "notes"].includes(inp.type) &&
+  return !MCQ_TYPES.includes(inp.type) && !["string", "notes"].includes(inp.type) &&
     !new RegExp("input-ref-" + inp.name + "\\s*=").test(textOrder());
 }
 function enterTestMode(tc) {
@@ -3551,9 +3555,14 @@ function enterTestMode(tc) {
   testMode = { tc: qt ? qt.testcase : "new", saved: Object.assign({}, inputValues), desc: qt ? qt.description : "" };
   testDeleteArmed = null;
   for (const inp of result.inputs || []) {
-    if (qt) inputValues[inp.name] = exprInput(inp) ? (qt.inputs[inp.name] ?? "")
-      : qt.values && inp.name in qt.values ? answerText(inp, qt.values[inp.name]) : "";
+    if (qt) inputValues[inp.name] = exprInput(inp) ? (inp.type === "matrix" ? JSON.stringify(matrixExprCells(inp, qt.inputs[inp.name]))
+      : qt.inputs[inp.name] ?? "") : qt.values && inp.name in qt.values ? answerText(inp, qt.values[inp.name]) : "";
     // the model answer as the name of its variable (holds for every variant), as STACK's default test
+    else if (exprInput(inp) && inp.type === "matrix" && inp.tans) {
+      const mc = matrixModelCells(inp), cur = inputValues[inp.name] ?? "";
+      if (!cur || matrixExprOf(cur) === "" || (mc && cur === JSON.stringify(mc.map((r) => r.map(studentSyntax)))))
+        inputValues[inp.name] = JSON.stringify(matrixExprCells(inp, inp.tans));
+    }
     else if (exprInput(inp) && inp.tans && inp.tans_raw != null && (inputValues[inp.name] ?? "") === answerText(inp, inp.tans_raw))
       inputValues[inp.name] = inp.tans;
   }
@@ -3605,7 +3614,7 @@ async function currentTestData() {
   const inputs = {}, expected = {};
   for (const inp of result.inputs || []) {
     const v = lastCheck.inputs[inp.name];
-    if (exprInput(inp)) { const e = String(inputValues[inp.name] ?? "").trim(); if (e) inputs[inp.name] = e; }
+    if (exprInput(inp)) { const e = testExpr(inp); if (e) inputs[inp.name] = e; }
     else if (v && v.state !== "blank" && v.value != null) inputs[inp.name] = String(v.value);
   }
   const bad = Object.entries(lastCheck.inputs).filter(([, v]) => v.test && v.state === "invalid").map(([n]) => n);
@@ -3792,7 +3801,11 @@ function toHTML(text, format, blocks) {
 // fallback, split from the model answer text "matrix([a,b],[c,d])".
 function matrixModelCells(inp) {
   if (inp.mcells) return inp.mcells;
-  const t = String(inp.tans_raw || "").trim();
+  return matrixRowsOf(inp.tans_raw);
+}
+// rows of entry texts of a literal "matrix([a,b],[c,d])", else null
+function matrixRowsOf(text) {
+  const t = String(text || "").trim();
   const m = /^matrix\s*\((.*)\)$/s.exec(t);
   if (!m) return null;
   const split = (str) => {     // top level commas only
@@ -3866,6 +3879,31 @@ function matrixCellsValue(name) {
     (rows[r] = rows[r] || [])[c] = el.value;
   }
   return JSON.stringify(rows.map((r) => Array.from(r, (x) => x ?? "")));
+}
+// Test mode: the cells of a matrix input take CAS expressions with question variables, like the
+// other inputs (STACK evaluates every test input, also a matrix: FC3 or matrix([FC3[1,1]],...)).
+// inputValues keeps the JSON rows of cell texts; the test stores matrix([...],...) of them.
+// A test value that is no literal matrix (FC3) gives the cells FC3[1,1], FC3[2,1], ...
+function matrixExprCells(inp, expr) {
+  const shape = matrixModelCells(inp) || [[""]];
+  const t = String(expr ?? "").trim();
+  if (!t) return shape.map((r) => r.map(() => ""));
+  const lit = matrixRowsOf(t);
+  if (lit) return lit;
+  const base = /^[A-Za-z_%][A-Za-z0-9_%]*$/.test(t) ? t : "(" + t + ")";
+  return shape.map((r, i) => r.map((_c, j) => `${base}[${i + 1},${j + 1}]`));
+}
+// JSON rows of cell texts -> "matrix([..],[..])" ("" when all cells are empty)
+function matrixExprOf(value) {
+  let rows;
+  try { rows = JSON.parse(value || "[]"); } catch (e) { return String(value || "").trim(); }
+  if (!Array.isArray(rows) || rows.every((r) => (r || []).every((c) => !String(c ?? "").trim()))) return "";
+  return "matrix(" + rows.map((r) => "[" + (r || []).map((c) => String(c ?? "").trim()).join(",") + "]").join(",") + ")";
+}
+// the value of an input in test mode as expression for the server / the test (a matrix: matrix(...))
+function testExpr(inp) {
+  const v = inputValues[inp.name] ?? "";
+  return inp.type === "matrix" ? matrixExprOf(v) : String(v).trim();
 }
 function matrixCell(value, r, c) {
   try { const rows = JSON.parse(value || "[]"); return (rows[r] && rows[r][c]) ?? ""; } catch (e) { return ""; }

@@ -1017,10 +1017,11 @@ def unsafe_expr(expr):
 
 def test_inputs(data, test_exprs):
     """{input: expression} of the test mode of the page: the inputs whose answer is a CAS
-    expression with question variables (not choice, matrix, string and notes inputs; not blank)."""
+    expression with question variables (not choice, string and notes inputs; not blank). A matrix
+    input comes as one expression, e.g. matrix([FC3[1,1]],[FC3[2,1]],[FC3[3,1]]) or FC3."""
     itype = {i["name"]: i.get("type") for i in data["inputs"]}
     return {n: e for n, e in (test_exprs or {}).items()
-            if n in itype and itype[n] not in MCQ_TYPES + ("matrix", "string", "notes") and str(e).strip()}
+            if n in itype and itype[n] not in MCQ_TYPES + ("string", "notes") and str(e).strip()}
 
 
 def cas_expr(expr):

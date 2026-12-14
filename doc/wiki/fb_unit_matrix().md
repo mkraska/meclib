@@ -13,6 +13,8 @@
 
 Since `isOK` covers all elements, it is a complete numeric check: the PRT needs no `NumRelative` test on a list of components.
 
+The PRT may have simplification off (as recommended with [[fb_unit]], so that `0*kg` keeps its unit); `fb_unit_matrix()` and [[fb_vars_matrix()]] work either way.
+
 A list instead of a matrix is taken as a column vector. If `S` is not a matrix or has a different size, `txt` says so and `isOK` is false (STACK's matrix input normally prevents this).
 
 ## Labels

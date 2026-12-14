@@ -311,11 +311,13 @@ INPUT_KINDS = {
                 "fv": "[txt, isOK]: fb_unit_matrix(%(s)s, %(t)s, %(tol)s%(lab)s);",
                 "true": "{@txt@}", "false": "{@txt@}"},
     },
+    # symbolic vectors: fb_floats() per element (terms, signs, factors, units); decimal numbers
+    # allowed, as fb_floats() needs them; the answer test compares exactly (tolerance 0)
     "matrixexpr": {
         "input": {"type": "matrix", "boxsize": "8", "insertstars": "3", "syntaxhint": "",
-                  "syntaxattribute": "0", "forbidfloat": "1", "mustverify": "1", "showvalidation": "3"},
+                  "syntaxattribute": "0", "forbidfloat": "0", "mustverify": "1", "showvalidation": "3"},
         "prt": {"autosimplify": "1", "answertest": "AlgEquiv", "options": False,
-                "fv": "txt: fb_vars_matrix(%(s)s, %(t)s, []%(lab)s);",
+                "fv": "[txt, isOK]: fb_floats_matrix(%(s)s, %(t)s, 0%(lab)s);",
                 "true": "{@txt@}", "false": "{@txt@}"},
     },
     # choice inputs: the model answer is the list [[value, correct, display], ...]; the PRT
@@ -354,7 +356,7 @@ def split_top(s):
 
 
 def matrix_labels(labels):
-    """Component labels of the dialog as the labels argument of fb_unit_matrix/fb_vars_matrix:
+    """Component labels of the dialog as the labels argument of fb_unit_matrix/fb_floats_matrix:
     empty -> "" (default x, y, z), "index" -> ', "index"', else a list of quoted symbols
     ('x_A) or strings, e.g. 'x_A, y_A' -> ", ['x_A, 'y_A]"."""
     labels = (labels or "").strip()

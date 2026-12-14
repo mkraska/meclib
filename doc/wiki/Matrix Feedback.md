@@ -1,9 +1,12 @@
-Feedback for matrix (vector) answers checks every element and reports only the wrong elements, each with a label such as "x-component" or "Row 2, column 1". Two functions from `fb_value.mac` do this:
+Feedback for matrix (vector) answers checks every element and reports only the wrong elements, each with a label such as "x-component" or "Row 2, column 1". Three functions from `fb_value.mac` do this:
 
 | Answer      | Function               | Result                                                  |
 |-------------|------------------------|---------------------------------------------------------|
 | numbers     | [[fb_unit_matrix()]]   | `[txt, isOK]`: feedback text and a complete numeric check |
-| expressions | [[fb_vars_matrix()]]   | `txt`: feedback text only                               |
+| expressions (also with decimal numbers) | [[fb_floats_matrix()]] | `[txt, isOK]`: feedback of [[fb_floats()]] per element (terms, signs, factors, units) |
+| expressions | [[fb_vars_matrix()]]   | `txt`: feedback text only (variables)                   |
+
+For symbolic answers, [[fb_floats_matrix()]] says more than [[fb_vars_matrix()]]: a wrong sign, a wrong factor, a missing or extra term, a variable where 0 belongs.
 
 Both are bilingual (German and English, chosen by the question's language like all meclib feedback). For the question text (a table row with label, input, unit and validation) see [[Matrix input]].
 
@@ -30,6 +33,19 @@ Both are bilingual (German and English, chosen by the question's language like a
 `isOK` is true only if every element is within the relative tolerance (as in [[fb_unit]]), so no `NumRelative` test on a list of components is needed.
 
 ## PRT for symbolic answers
+
+With [[fb_floats_matrix()]] (recommended):
+
+| Field                     | Value                                        |
+|---------------------------|----------------------------------------------|
+| Feedback variables        | `[txt, isOK]: fb_floats_matrix(S_A, A, 0);`  |
+| Answer test               | AlgEquiv                                     |
+| SAns                      | `S_A`                                        |
+| TAns                      | `A`                                          |
+| Quiet                     | Yes                                          |
+| Feedback (true and false) | `{@txt@}`                                    |
+
+With [[fb_vars_matrix()]] (variables only):
 
 | Field                     | Value                                   |
 |---------------------------|-----------------------------------------|

@@ -1721,7 +1721,7 @@ def r_units_double(Q_):
 
 
 def r_unit_twice_text(Q_):
-    """{@X@} followed by a unit written in TeX (\,\mathrm{N}, \,\rm{Nm}) where the question variable
+    r"""{@X@} followed by a unit written in TeX (\,\mathrm{N}, \,\rm{Nm}) where the question variable
     X has a unit already: the unit is shown twice ("3,6 N mm Nm"). Either the unit in the text or
     the one in the variable is to go - no automatic fix."""
     uv = _unit_vars(Q_)
@@ -1744,7 +1744,8 @@ def r_unit_twice_text(Q_):
 
 
 # Matrix inputs (wiki "Matrix input", "Matrix Feedback"): a table row label | input | validation
-# with the feedback below, and element-wise feedback with fb_unit_matrix() / fb_vars_matrix().
+# with the feedback below, and element-wise feedback with fb_unit_matrix() / fb_floats_matrix()
+# (fb_vars_matrix() where the old feedback checked terms of a list of variables).
 MATRIX_NUMERIC_TESTS = ("NumRelative", "NumAbsolute", "UnitsRelative", "UnitsStrictRelative", "UnitsAbsolute",
                         "UnitsStrictAbsolute", "NumSigFigs", "NumDecPlaces")
 
@@ -1800,6 +1801,63 @@ def _call_args(text, fname):
     return split_args(text[m.end():]) if m else None
 
 
+def _allow_floats(q, N):
+    """Input N accepts decimal numbers (forbidfloat 0), as fb_floats() needs."""
+    m = _named(q, "input", N)
+    if re.search(r"<forbidfloat>\s*1\s*</forbidfloat>", m.group(0)):
+        q = _set_in(q, "input", N, "forbidfloat", "0")
+    return q
+
+
+def r_matrix_fb_floats(Q_):
+    """A PRT of a matrix input with txt: fb_vars_matrix(S_X, T, []) (no list of variables) only
+    reports missing and unexpected variables - not a wrong sign, a wrong factor, a missing term or
+    a variable where 0 belongs. The fix writes [txt, isOK]: fb_floats_matrix(S_X, T, 0) (labels
+    kept) and lets the input accept decimal numbers, which fb_floats() needs; the answer test
+    (exact) stays. With a list of variables for the term check, fb_vars_matrix() stays
+    (TM1 13 04a, 2026-12-14)."""
+    out = []
+    for inp in Q_.inputs:
+        if inp["type"] != "matrix":
+            continue
+        N = inp["name"]
+        prt = next((p for p in Q_.prts if p["name"] == (N[2:] if N.startswith("S_") else N)), None)
+        if prt is None:
+            continue
+        fv = prt["feedbackvariables"] or ""
+        m = re.search(r"\btxt\s*:\s*fb_vars_matrix\s*\(", fv)
+        if not m:
+            continue
+        args = split_args(fv[m.end():])
+        if len(args) < 2 or (len(args) > 2 and re.sub(r"\s", "", args[2]) != "[]") or len(args) > 4:
+            continue               # a list of variables for the term check: fb_vars_matrix() stays
+        depth, j = 1, m.end()
+        while j < len(fv) and depth:
+            depth += {"(": 1, ")": -1}.get(fv[j], 0)
+            j += 1
+        old = fv[m.start():j]
+        new = "[txt, isOK]: fb_floats_matrix(%s, %s, 0%s)" % (args[0], args[1], (", " + args[3]) if len(args) > 3 else "")
+        P = prt["name"]
+        if re.search(r"\bisOK\s*:", fv):
+            out.append(F("matrix.fb-floats", P, "hint", "fb_floats_matrix() for a symbolic matrix input",
+                         "PRT %s: %s reports only variables; fb_floats_matrix() says more, but isOK is used already - "
+                         "convert by hand." % (P, old), None, WIKI + "fb_floats_matrix()"))
+            continue
+
+        def fix(q, P=P, old=old, new=new, N=N):
+            p = next(x for x in Q(q).prts if x["name"] == P)
+            if p["feedbackvariables"].count(old) != 1:
+                raise ValueError("the feedback variables of %s have changed" % P)
+            q = _set_prt_text(q, P, "feedbackvariables", p["feedbackvariables"].replace(old, new))
+            return _allow_floats(q, N)
+        out.append(F("matrix.fb-floats", P, "recommended", "fb_floats_matrix() for a symbolic matrix input",
+                     "PRT %s: %s reports only missing and unexpected variables, not a wrong sign, a wrong factor, a "
+                     "missing term or a variable where 0 belongs. The fix writes %s (labels kept); the input %s then "
+                     "accepts decimal numbers. The answer test (exact) stays." % (P, old, new, N),
+                     fix, WIKI + "fb_floats_matrix()"))
+    return out
+
+
 def r_matrix_inputs(Q_):
     """Matrix inputs (wiki "Matrix input", "Matrix Feedback").
 
@@ -1810,11 +1868,13 @@ def r_matrix_inputs(Q_):
 
     matrix.feedback: element-wise feedback. PRT X gets the feedback variable [txt, isOK]:
     fb_unit_matrix(S_X, T, tol) (numeric: a numeric answer test, fb_unit or the old toList
-    pattern; the answer test becomes AlgEquiv isOK = true, toList is removed) or txt:
-    fb_vars_matrix(S_X, T, vars) (otherwise; AlgEquiv on the matrix stays), feedback {@txt@} in
-    both branches, quiet. T is the input's model answer; tolerance and vars are taken from the old
-    PRT, simple symbol labels of the old per-component feedback become the label list. PRTs with
-    several nodes or other feedback text get a hint only."""
+    pattern; the answer test becomes AlgEquiv isOK = true, toList is removed) or [txt, isOK]:
+    fb_floats_matrix(S_X, T, 0) (otherwise; AlgEquiv on the matrix stays, the input allows decimal
+    numbers, which fb_floats() needs) - txt: fb_vars_matrix(S_X, T, vars) where the old feedback
+    checked the terms of a list of variables (fb_vars(.., [a, b])), which fb_floats() does not
+    do. Feedback {@txt@} in both branches, quiet. T is the input's model answer; tolerance and vars
+    are taken from the old PRT, simple symbol labels of the old per-component feedback become the
+    label list. PRTs with several nodes or other feedback text get a hint only."""
     out = []
     for inp in Q_.inputs:
         if inp["type"] != "matrix":
@@ -1841,7 +1901,7 @@ def r_matrix_inputs(Q_):
         # --- feedback
         P = N[2:] if N.startswith("S_") else N
         prt = next((p for p in Q_.prts if p["name"] == P), None)
-        if prt is None or re.search(r"fb_(unit|vars)_matrix\s*\(", prt["feedbackvariables"]):
+        if prt is None or re.search(r"fb_(unit|vars|floats)_matrix\s*\(", prt["feedbackvariables"]):
             continue
         T = (inp.get("tans") or "").strip()
         nodes = prt["nodes"]
@@ -1870,8 +1930,11 @@ def r_matrix_inputs(Q_):
             call = "[txt, isOK]: fb_unit_matrix(%s, %s, %s%s);" % (N, T, tol, _old_labels(node.get("falsefeedback") or ""))
         else:
             a = _call_args(allfb, "fb_vars")
-            call = "txt: fb_vars_matrix(%s, %s, %s%s);" % (N, T, a[2] if a and len(a) > 2 and a[2].startswith("[") else "[]",
-                                                           _old_labels(node.get("falsefeedback") or ""))
+            vars_ = a[2] if a and len(a) > 2 and a[2].startswith("[") else "[]"
+            if re.sub(r"\s", "", vars_) == "[]":     # no term check of a variable list: fb_floats() says more
+                call = "[txt, isOK]: fb_floats_matrix(%s, %s, 0%s);" % (N, T, _old_labels(node.get("falsefeedback") or ""))
+            else:
+                call = "txt: fb_vars_matrix(%s, %s, %s%s);" % (N, T, vars_, _old_labels(node.get("falsefeedback") or ""))
 
         def fix(q, P=P, N=N, T=T, call=call, numeric=numeric):
             prt = next(p for p in Q(q).prts if p["name"] == P)
@@ -1888,6 +1951,8 @@ def r_matrix_inputs(Q_):
             q = _set_node(q, P, 0, "quiet", "1")
             for br in ("true", "false"):
                 q = _set_node_text(q, P, 0, br + "feedback", "{@txt@}")
+            if "fb_floats_matrix(" in call:
+                q = _allow_floats(q, N)
             return q
         out.append(F("matrix.feedback", P, "recommended", "Element-wise feedback for a matrix input",
                      "PRT %s (matrix input %s): add  %s  to the feedback variables; feedback {@txt@} in both "
@@ -2492,7 +2557,7 @@ def r_allowwords(Q_):
 
 
 RULES = [r_security, r_style_typo, r_locked, r_float_margin, r_lang, r_lang_includes, r_scenes, r_graphic_inputs, r_input_settings, r_prts,
-         r_grade, r_feedback_inputs, r_literal_index, r_tans_copy, r_math_delimiters, r_raw_in_math, r_multsgn, r_fb_floats, r_fb_dims, r_variants, r_unit_names, r_units_double, r_unit_twice_text, r_matrix_inputs, r_unused_files, r_semicolons,
+         r_grade, r_feedback_inputs, r_literal_index, r_tans_copy, r_math_delimiters, r_raw_in_math, r_multsgn, r_fb_floats, r_fb_dims, r_variants, r_unit_names, r_units_double, r_unit_twice_text, r_matrix_inputs, r_matrix_fb_floats, r_unused_files, r_semicolons,
          r_include_branch, r_include_dist, r_includes, r_legacy_functions, r_qtest_length, r_input_prt, r_tests_none, r_tests_empty,
          r_html_comment, r_html_attributes, r_math_space, r_prt_unreachable, r_jsxgraph_blocks, r_castext_in_maxima, r_qv_unused, r_fb_floats_tol, r_allowwords, r_input_word_lists]
 

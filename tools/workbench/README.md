@@ -226,7 +226,7 @@ question variable `X` (another expression can be given). Types and defaults
 | expression | algebraic, size 15, syntax hint `{@meclib_h_alg@}`, insert stars 3, forbid float | AlgEquiv | `fb_vars(S_X, X)` |
 | expression with rounded numbers | algebraic, size 15, syntax hint `{@meclib_h_alg@}`, insert stars 3, floats allowed | feedback variables `[txt, isOK]: fb_floats(S_X, X, tol);`, AlgEquiv `isOK` = `true` | `txt` |
 | vector / matrix of numbers | matrix, size 4, insert stars 3 | feedback variables `[txt, isOK]: fb_unit_matrix(S_X, X, tol, labels);`, AlgEquiv `isOK` = `true` | `txt` |
-| vector / matrix of expressions | matrix, size 8, insert stars 3, forbid float | feedback variables `txt: fb_vars_matrix(S_X, X, [], labels);`, AlgEquiv `S_X` = `X` | `txt` |
+| vector / matrix of expressions | matrix, size 8, insert stars 3, floats allowed | feedback variables `[txt, isOK]: fb_floats_matrix(S_X, X, 0, labels);`, AlgEquiv `S_X` = `X` | `txt` |
 | choice: dropdown list / radio buttons | dropdown / radio, model answer `X_mcq`, not verified, no validation | AlgEquiv `S_X` = `mcq_correct(X_mcq)[1]` | none |
 
 The syntax hints are the multilingual ones from `fb_value.mac` (wiki page
@@ -246,7 +246,8 @@ x-, y-, z-component, `index` = Element 1, 2, ..., or a list such as
 question variable, a placeholder `X: matrix([0],[0]);` of the size given in
 the dialog is added to the question variables; the size of the model answer
 sets the size of the input. See the wiki drafts `doc/wiki/fb_unit_matrix().md`
-and `doc/wiki/fb_vars_matrix().md`.
+and `doc/wiki/fb_floats_matrix().md`. Review rule `matrix.fb-floats` converts
+older `txt: fb_vars_matrix(S_X, X, [])` to `fb_floats_matrix()`.
 
 The two choice types take a list of choices `[[value, true/false, display], ...]`
 as model answer (wiki "Multiple Choice Questions"), by default the question
@@ -393,7 +394,11 @@ the value ("→ ..."). Another seed keeps the expressions, so other variants can
 be checked before saving. For a new test the inputs keep their current
 answers, an input with the model answer becomes the name of its variable
 (e.g. `NN`, as STACK's default test); "✎" fills in the stored expressions.
-Choice, matrix and string inputs are entered as usual and stored with their
+The cells of a matrix input take expressions too (`FC3[1,1]`, `F3/L*r`, ...);
+the test stores them as one expression `matrix([FC3[1,1]],[FC3[2,1]],...)`, for
+a new test the cells are the model answer's entries (`FC3[1,1]`, ...), and a
+stored test input that is no literal matrix (e.g. `FC3`) shows as `FC3[1,1]`,
+... . Choice and string inputs are entered as usual and stored with their
 value. "Add test" / "Replace test" store the expressions (not their values)
 and the result of their check as expected result, "Save description only"
 changes just the description; saving or "Cancel" ends the test mode and brings

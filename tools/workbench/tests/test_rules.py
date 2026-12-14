@@ -904,3 +904,64 @@ class UnitQuantities(unittest.TestCase):
     def test_not_in_units_mode(self):
         q = question("M0: 3*N*mm;", algebraic_input("ans1", "M0"), prt("A", [("ans1", "stackunits(M0, N)", "", "0")]))
         self.assertFalse({x for x in keys(q) if x.startswith(("units.double", "text.unit-twice"))})
+
+
+def matrix_input(name, tans, forbidfloat="1"):
+    return ("<input><name>%s</name><type>matrix</type><tans>%s</tans><boxsize>8</boxsize><forbidfloat>%s</forbidfloat>"
+            "<syntaxhint></syntaxhint></input>\n" % (name, tans, forbidfloat))
+
+
+class MatrixFbFloats(unittest.TestCase):
+    """Symbolic matrix inputs get fb_floats_matrix() (2026-12-14, TM1 13 04a): the dialog's template,
+    the conversion of old per-component feedback (matrix.feedback) and the upgrade of
+    txt: fb_vars_matrix(S, T, []) (matrix.fb-floats)."""
+    TEXT = ("<table><tr><td>\\(r_C=\\)</td><td>[[input:S_rC]]</td><td>[[validation:S_rC]]</td></tr></table>"
+            "[[feedback:rC]]")
+
+    def q(self, fv, fb="{@txt@}", forbid="1"):
+        p = prt("rC", [("S_rC", "rC", fb, "1")], fv)
+        return question("rC: matrix([0],[b_1+b_2],[0]);", matrix_input("S_rC", "rC", forbid), p, text=self.TEXT)
+
+    def test_upgrade_fb_vars_matrix(self):
+        q = self.q("txt: fb_vars_matrix(S_rC, rC, []);")
+        self.assertIn("matrix.fb-floats[rC]", keys(q))
+        new = apply_all(q)
+        self.assertIn("[txt, isOK]: fb_floats_matrix(S_rC, rC, 0);", prt_of(new, "rC")["feedbackvariables"])
+        self.assertIn("<forbidfloat>0</forbidfloat>", block(new))
+        self.assertNotIn("matrix.fb-floats[rC]", keys(new))
+
+    def test_upgrade_keeps_labels(self):
+        new = apply_all(self.q("txt: fb_vars_matrix(S_rC, rC, [], ['x_C, 'y_C, 'z_C]);"))
+        self.assertIn("[txt, isOK]: fb_floats_matrix(S_rC, rC, 0, ['x_C, 'y_C, 'z_C]);", prt_of(new, "rC")["feedbackvariables"])
+
+    def test_variable_list_stays(self):
+        self.assertNotIn("matrix.fb-floats[rC]", keys(self.q("txt: fb_vars_matrix(S_rC, rC, [b_1]);")))
+
+    def test_isok_taken_hint(self):
+        f = next(f for f in rules.findings(block(self.q("isOK: true;\ntxt: fb_vars_matrix(S_rC, rC, []);")))
+                 if f["key"] == "matrix.fb-floats[rC]")
+        self.assertEqual((f["level"], f["fixable"]), ("hint", False))
+
+    def apply_one(self, text, key):
+        new, applied = rules.apply(text, 0, [key], [])
+        self.assertEqual(applied, [key])
+        return new
+
+    def test_old_feedback_converted_to_fb_floats_matrix(self):
+        old = "{@fb_vars(S_rC[1,1], rC[1,1])@}<br>{@fb_vars(S_rC[2,1], rC[2,1])@}"
+        new = self.apply_one(self.q("", fb=old), "matrix.feedback[rC]")
+        fv = prt_of(new, "rC")["feedbackvariables"]
+        self.assertIn("[txt, isOK]: fb_floats_matrix(S_rC, rC, 0);", fv)
+        self.assertIn("<forbidfloat>0</forbidfloat>", block(new))
+
+    def test_old_feedback_with_variable_list_keeps_fb_vars_matrix(self):
+        old = "{@fb_vars(S_rC[1,1], rC[1,1], [b_1])@}"
+        fv = prt_of(self.apply_one(self.q("", fb=old), "matrix.feedback[rC]"), "rC")["feedbackvariables"]
+        self.assertIn("txt: fb_vars_matrix(S_rC, rC, [b_1]);", fv)
+
+    def test_dialog_template(self):
+        text = question("rC: matrix([0],[b_1+b_2],[0]);", text="<p>x</p>")
+        new, iname, pname = rules.qfile.add_input(text, 0, "rC", "matrixexpr", "rC", labels="x_C, y_C")
+        b = block(new)
+        self.assertIn("[txt, isOK]: fb_floats_matrix(S_rC, rC, 0, ['x_C, 'y_C]);", prt_of(new, "rC")["feedbackvariables"])
+        self.assertRegex(b, r"(?s)<name>S_rC</name>.*?<forbidfloat>0</forbidfloat>")

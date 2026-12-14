@@ -194,6 +194,24 @@ See "Planned" in `tools/workbench/README.md`: folder tree, review of a whole fol
 
 ### Feedback functions (from earlier sessions, still open)
 
+- DONE 2026-12-14 (fb_value.mac, wiki fb_floats_matrix(), tests in test_fb_matrix.mac; fb_floats: no general hint any
+  more, model answer 0 -> unexpected variables, answer 0 -> no unit message). Still to do: switch 13 04a (question chat).
+  New function `fb_floats_matrix(S, T, tol, [labels])` -> `[txt, ok]` (Martin, 2026-12-14; trigger: TM1 13 04a Koordinaten
+  ablesen). Component-wise `fb_floats()` with the "x-Komponente: ..." prefix like `fb_unit_matrix()`/`fb_vars_matrix()`
+  (reuse `fb_matrix_shape()`, `fb_matrix_label()`), so that vector answers get term marking, missing-term hints, blurred
+  deviations and the `fb_dims` unit check. Background: `fb_vars_matrix(S, T, [])` as used in 13 04a only reports missing
+  variables: with `[]` as variable list the term check is off (`-a` for `a`, `2*c_1` for `c_1` give no message), and
+  `fb_vars()` deliberately says nothing when the teacher component is 0 ("say nothing if tans is free of vars and zero"),
+  so `b_1` where 0 belongs is not reported. Test cases from 13 04a (fb_dims: a, b_1, b_2, c_1, c_2 = "m"): -a vs a,
+  b_1 vs b_1+b_2, 2*c_1 vs c_1, b_1 vs 0, c_2 vs c_1, 0 vs a. Check whether `fb_floats` reports the extra term in a
+  zero component. Then switch 13 04a to `[txt, ok]: fb_floats_matrix(S_rC, rC, 0)` etc. Possibly an option for `fb_vars()`
+  to report extra variables also when the teacher answer is 0. Note: the older cloud workbench copy rendered the fb_*
+  message strings only in fragments, so test in the current workbench.
+- `fb_floats()`: a wrong sign of the whole answer (Martin, 2026-12-14; seen in TM1 13 04a, `-b_2-b_1` for `b_1+b_2`)
+  gives every coefficient underlined as "-1" with "Marked number -1: Check the sign." once per summand - right, but
+  long-winded. Proposal: if the answer is exactly the negative of the model answer (all summands paired, every number
+  with the opposite sign within tol), one message "Check the sign." without the evaluated form and the marking. Also
+  `-a` for `a` shows "Evaluated, your answer is -<u>1</u>·a", which can then go as well.
 - `fb_unit()` and exact / zero values (Martin, 2026-12-03; seen in TM1 12 01 Bandbremse, to be refined in the workbench chat):
   1. Exact values: `FB: (l1+l2)/l1*P/cos(a2_rad)` stays symbolic; a test input `FB*N` then gives "Unerwartete Basiseinheit
      m*(11200*kg*m/(23*sin(%pi/12)*s^2) - ...)", because `stack_units_nums()`/`stack_units_units()` split the expression
